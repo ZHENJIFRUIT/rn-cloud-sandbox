@@ -1,5 +1,13 @@
 {
   "feature": "sandbox-001",
   "note": "RN cloud sandbox round ledger. Every automated round is recorded here by commit. Create pilot/STOP to halt all automation.",
-  "rounds": []
+  "rounds": [
+    {
+      "n": 1,
+      "kind": "codex-review",
+      "sha": "f8bd7975c6a0467c1e49f732078fed04ab7a3da0",
+      "at": "2026-12-16T09:38:23.631Z",
+      "result": "trigger test: @codex review requested by local CLAUDE with STOP kept on (counts as RN global round 6/6 for 2026-12-16 Taipei)"
+    }
+  ]
 }
