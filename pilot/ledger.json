@@ -1,0 +1,5 @@
+{
+  "feature": "sandbox-001",
+  "note": "RN cloud sandbox round ledger. Every automated round is recorded here by commit. Create pilot/STOP to halt all automation.",
+  "rounds": []
+}

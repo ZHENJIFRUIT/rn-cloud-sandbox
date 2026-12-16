@@ -1,0 +1,32 @@
+# RN cloud sandbox CI: read-only token, no secrets, 10-minute cap, pilot branches only.
+# Stop: create pilot/STOP on the branch (the job then exits before testing).
+name: sandbox tests
+on:
+  push:
+    branches: ['rn-pilot/**']
+permissions:
+  contents: read
+concurrency:
+  group: sandbox-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    if: ${{ github.repository == 'ZHENJIFRUIT/rn-cloud-sandbox' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Stop switch
+        id: stop
+        run: |
+          if [ -e pilot/STOP ]; then echo "pilot/STOP present: skipping"; echo "stopped=1" >> "$GITHUB_OUTPUT"; else echo "stopped=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Tests
+        if: steps.stop.outputs.stopped == '0'
+        run: |
+          echo "sha=$GITHUB_SHA"; uname -a; node --version
+          node --test test/*.test.mjs
