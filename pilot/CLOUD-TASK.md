@@ -23,24 +23,35 @@ STEPS:
    a. The task is not implemented yet → IMPLEMENT (step 5).
    b. The latest comment containing "@codex review" names an older commit than HEAD, or there is none,
       while the task is implemented → REQUEST REVIEW (step 6).
-   c. A review was requested for HEAD and Codex has not answered yet → stop, post nothing.
-   d. Codex answered for HEAD with findings (a review by the bot with comments, newer than the request)
+   Codex's verdict is machine-readable: the bot's issue comment containing "codex-review-state:v1" holds JSON
+   {"code_review":{"commit_sha":..., "has_unresolved_findings":..., "status":...}}. Use it only when its
+   commit_sha equals HEAD. Findings are the bot's PR review comments (pulls/1/comments) for that commit.
+   c. A review was requested for HEAD and the state is missing, older, or status is not "completed"
+      → stop, post nothing.
+   d. Completed for HEAD with has_unresolved_findings true
       → FIX (step 5, addressing each finding; reject findings that would break a HARD LIMIT and say why).
-   e. Codex answered for HEAD with "Didn't find any major issues" (bot comment newer than the request)
-      → FINISH (step 7).
+   e. Completed for HEAD with has_unresolved_findings false → check CI for HEAD:
+      gh api 'repos/ZHENJIFRUIT/rn-cloud-sandbox/actions/runs?head_sha=<HEAD>' --jq '.workflow_runs[0]|.status,.conclusion'
+      - completed + success → FINISH (step 7);
+      - not completed yet, or no run yet → stop, post nothing;
+      - completed with any other conclusion → FIX (step 5) using the failed job log as the finding.
 5. IMPLEMENT / FIX:
+   - node scripts/guard.mjs capacity ; if the exit code is not 0 (no room today for the fix AND its review
+     request, or no review round left for the feature), post the JSON on issue #2 and stop BEFORE changing code.
    - node scripts/guard.mjs check --kind claude-fix --sha <HEAD>; if the exit code is not 0, post the JSON
      on issue #2 and stop.
    - Make the change. Run: node --test test/*.test.mjs (all must pass).
    - node scripts/guard.mjs record --kind claude-fix --sha <HEAD> --result "<one line>"
    - Commit everything as one commit, then go to step 6.
 6. REQUEST REVIEW:
-   - node scripts/guard.mjs check --kind codex-review --sha <new HEAD>; stop with a note on issue #2 if refused.
+   - node scripts/guard.mjs check --kind codex-review --sha <new HEAD>; if refused anyway, still push the
+     committed fix (git push origin HEAD:rn-pilot/sandbox-001) so the work and its ledger entry are kept,
+     then post the JSON on issue #2 and stop.
    - node scripts/guard.mjs record --kind codex-review --sha <new HEAD> --result "requested"; commit
      "ledger: review round"; git push origin HEAD:rn-pilot/sandbox-001
    - Post on PR #1 (issue comments API): "@codex review (HEAD <full sha of the pushed commit>)"
    - Post one line on issue #2: what you did, the sha, and the guard round numbers. Stop.
-7. FINISH:
+7. FINISH (only after step 4e confirmed CI success for HEAD):
    - Run the tests again. Write pilot/REPORT.md: every round from the ledger with shas, Codex verdict links,
      CI run links (gh api repos/ZHENJIFRUIT/rn-cloud-sandbox/actions/runs?branch=rn-pilot/sandbox-001),
      and the time of each step. Create pilot/STOP with one line saying the acceptance finished.

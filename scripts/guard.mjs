@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // RN cloud sandbox guard: every automated round (Codex review request, Claude fix push) must
 // pass this check first and be recorded in the ledger, which lives in git (audit trail).
+//   capacity [--now ISO]  → exit 0 only if today has room for a fix plus its review request
 //   check  --kind <codex-review|claude-fix> --sha <git sha> [--now ISO]  → exit 0 allowed
 //   record --kind ... --sha ... --result <text> [--now ISO]               → appends a round
 // Refusals (exit codes): 3 STOP file present, 4 daily cap (6 rounds per Asia/Taipei day),
@@ -26,6 +27,19 @@ export function decide(ledger, { kind, sha, now }, stopPresent) {
   return { ok: true, code: 0, reason: 'OK', round: rounds.length + 1 };
 }
 
+// A fix is only worth starting when the day still has room for the fix AND its review request,
+// and the feature still has a review round left; otherwise the fix could never be reviewed.
+export function capacity(ledger, now, stopPresent) {
+  if (stopPresent) return { ok: false, code: 3, reason: 'STOP' };
+  if (Number.isNaN(Date.parse(now))) return { ok: false, code: 2, reason: 'USAGE' };
+  const rounds = ledger.rounds ?? [];
+  const today = DAILY_CAP - rounds.filter((r) => taipeiDay(r.at) === taipeiDay(now)).length;
+  const reviews = FEATURE_CAP - rounds.filter((r) => r.kind === 'codex-review').length;
+  if (today < 2) return { ok: false, code: 4, reason: 'DAILY_CAP', today, reviews };
+  if (reviews < 1) return { ok: false, code: 5, reason: 'FEATURE_CAP', today, reviews };
+  return { ok: true, code: 0, reason: 'OK', today, reviews };
+}
+
 function main() {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'pilot');
   const [cmd, ...rest] = process.argv.slice(2);
@@ -34,6 +48,7 @@ function main() {
   const ledger = JSON.parse(readFileSync(file, 'utf8'));
   const req = { kind: arg('kind'), sha: arg('sha'), now: arg('now') ?? new Date().toISOString() };
   const d = decide(ledger, req, existsSync(join(root, 'STOP')));
+  if (cmd === 'capacity') { const c = capacity(ledger, req.now, existsSync(join(root, 'STOP'))); console.log(JSON.stringify({ feature: ledger.feature, ...c })); process.exit(c.code); }
   if (cmd === 'check') { console.log(JSON.stringify({ feature: ledger.feature, ...d })); process.exit(d.code); }
   if (cmd === 'record') {
     if (!d.ok) { console.log(JSON.stringify(d)); process.exit(d.code); }
