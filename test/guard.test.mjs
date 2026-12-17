@@ -1,7 +1,7 @@
 // RN cloud sandbox guard: stop switch, daily and per-feature caps, duplicate-event protection.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, taipeiDay, DAILY_CAP, FEATURE_CAP } from '../scripts/guard.mjs';
+import { decide, capacity, taipeiDay, DAILY_CAP, FEATURE_CAP } from '../scripts/guard.mjs';
 
 const at = (h, day = '2026-12-16') => `${day}T${String(h).padStart(2, '0')}:00:00Z`;
 const req = (kind, sha, now = at(2)) => ({ kind, sha, now });
@@ -32,4 +32,13 @@ test(`at most ${DAILY_CAP} rounds per Asia/Taipei day`, () => {
 test(`at most ${FEATURE_CAP} Codex review rounds per feature`, () => {
   const rounds = Array.from({ length: FEATURE_CAP }, (_, i) => ({ kind: 'codex-review', sha: `cccccc${i}`, at: at(1, `2026-12-1${i}`) }));
   assert.equal(decide({ rounds }, req('codex-review', 'ddddddd', at(1, '2026-12-20')), false).reason, 'FEATURE_CAP');
+});
+
+test('capacity needs room for a fix and its review request', () => {
+  const day = (n) => Array.from({ length: n }, (_, i) => ({ kind: 'claude-fix', sha: `eeeeee${i}`, at: at(i) }));
+  assert.equal(capacity({ rounds: day(4) }, at(10), false).ok, true);
+  assert.equal(capacity({ rounds: day(5) }, at(10), false).reason, 'DAILY_CAP');
+  assert.equal(capacity({ rounds: [] }, at(10), true).reason, 'STOP');
+  const reviews = Array.from({ length: FEATURE_CAP }, (_, i) => ({ kind: 'codex-review', sha: `ffffff${i}`, at: at(1, `2026-12-0${i + 1}`) }));
+  assert.equal(capacity({ rounds: reviews }, at(10), false).reason, 'FEATURE_CAP');
 });

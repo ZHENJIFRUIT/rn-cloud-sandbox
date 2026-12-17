@@ -1,5 +1,34 @@
 {
   "feature": "sandbox-001",
   "note": "RN cloud sandbox round ledger. Every automated round is recorded here by commit. Create pilot/STOP to halt all automation.",
-  "rounds": []
+  "rounds": [
+    {
+      "n": 1,
+      "kind": "codex-review",
+      "sha": "f8bd7975c6a0467c1e49f732078fed04ab7a3da0",
+      "at": "2026-12-16T09:38:23.631Z",
+      "result": "trigger test: @codex review requested by local CLAUDE with STOP kept on (RN global round 6/6 for 2026-12-16 Taipei) -> Codex review 6368376165: 2 x P2 on pilot/CLOUD-TASK.md"
+    },
+    {
+      "n": 2,
+      "kind": "claude-fix",
+      "sha": "121e43c111b53e656926189fc6ae19f0d0b3bd54",
+      "at": "2026-12-17T05:08:42.412Z",
+      "result": "implement countByRole + tests"
+    },
+    {
+      "n": 3,
+      "kind": "codex-review",
+      "sha": "dcae5f196308d389703c63bff5e79f1a480f66c4",
+      "at": "2026-12-17T05:08:47.125Z",
+      "result": "requested"
+    }
+  ],
+  "manual": [
+    {
+      "at": "2026-12-16T09:41:14.466Z",
+      "by": "local CLAUDE",
+      "what": "fixed both Codex P2s (capacity reserve before a fix; FINISH only after CI success for HEAD; verdict read from codex-review-state JSON). Not an automated round; re-review happens in the 12/17 acceptance."
+    }
+  ]
 }
