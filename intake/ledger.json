@@ -1,1 +1,12 @@
-{ "entries": [] }
+{
+  "entries": [
+    {
+      "at": "2026-12-18T10:25:05.465Z",
+      "issue": 6,
+      "taskId": "RN-INFRA-002",
+      "kind": "ack-smoke",
+      "result": "claimed",
+      "note": "session cse_015a1nFmRisFJP83y9yitqLZ"
+    }
+  ]
+}
