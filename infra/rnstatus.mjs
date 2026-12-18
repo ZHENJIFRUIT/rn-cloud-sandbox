@@ -87,9 +87,12 @@ export function parseEvents(comments, { owners = DEFAULT_OWNERS } = {}) {
       if (!consistent && seat) flags.push({ kind: 'RECEIPT_SEAT_MISMATCH', seat: e.seat, attributed: seat, ...ref });
     }
     for (const e of hs) {
-      const consistent = seat === e.seat;
+      // A heartbeat must name its channel and carry evidence (e.g. a session id) to count.
+      const complete = e.channel.trim() !== '' && e.evidence !== '';
+      if (!complete) flags.push({ kind: 'HEARTBEAT_MISSING_EVIDENCE_IGNORED', seat: e.seat, ...ref });
+      const consistent = complete && seat === e.seat;
       heartbeats.push({ ...e, consistent, ...ref });
-      if (!consistent && seat) flags.push({ kind: 'HEARTBEAT_SEAT_MISMATCH', seat: e.seat, attributed: seat, ...ref });
+      if (complete && !consistent && seat) flags.push({ kind: 'HEARTBEAT_SEAT_MISMATCH', seat: e.seat, attributed: seat, ...ref });
     }
   }
   return { tasks: [...tasks.values()], receipts, heartbeats, activity, flags };

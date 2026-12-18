@@ -118,3 +118,13 @@ test('a task mention that is not the leading NOVA heading does not open a task',
   const st = buildStatus([c(OWNER, '2026-01-01T00:00:00Z', '【本機 CLAUDE】quoting 【NOVA｜RN-ABC-777｜x】')], '2026-01-01T00:10:00Z');
   assert.deepEqual(st.tasks, []);
 });
+
+test('CODEX R2 P2: a heartbeat without channel or evidence does not count', () => {
+  const st = buildStatus([
+    c(OWNER, '2026-01-01T00:00:00Z', '【MAYA】\nRN-HB | MAYA | 2026-01-01T00:00:00Z | cloud |   '),
+    c(OWNER, '2026-01-01T00:01:00Z', '【DOT】\nRN-HB | DOT | 2026-01-01T00:00:00Z |  | cse_1'),
+  ], '2026-01-01T00:10:00Z');
+  assert.equal(seat(st, 'MAYA').liveness, 'UNKNOWN');
+  assert.equal(seat(st, 'DOT').liveness, 'UNKNOWN');
+  assert.equal(st.flags.filter((f) => f.kind === 'HEARTBEAT_MISSING_EVIDENCE_IGNORED').length, 2);
+});
