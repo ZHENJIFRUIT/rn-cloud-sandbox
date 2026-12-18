@@ -142,3 +142,17 @@ test('CODEX R3 P2: pagination reads past page 19 and refuses truncated history',
   await assert.rejects(gh('repos/x/y/issues/2/comments', pages(MAX_PAGES * 100 + 1)), /truncated/);
   await assert.rejects(gh('p', async () => ({ ok: false, status: 403 })), /403/);
 });
+
+test('RN-INFRA-002: an owner task issue "[RN→CLAUDE] id" is a task; a stranger\'s is not; neither is activity', () => {
+  const ti = (user, num, title) => ({ id: num, user, created_at: '2026-01-01T00:00:00Z', body: title, html_url: `https://example.test/i/${num}`, source: `task-issue#${num}`, task_issue: true });
+  const st = buildStatus([
+    ti(OWNER, 10, '[RN→CLAUDE] RN-TST-010 smoke'),
+    ti(STRANGER, 11, '[RN→CLAUDE] RN-TST-011 fake'),
+    ti(OWNER, 12, '[RN→NOBODY] RN-TST-012 x'),
+    c(OWNER, '2026-01-01T00:05:00Z', '【CLAUDE 雲端】\nRN-TST-010 | CLAUDE | ACK | t | x\nRN-HB | CLAUDE | t | claude-cloud/issues.opened | session cse_1'),
+  ], '2026-01-01T00:10:00Z');
+  assert.deepEqual(st.tasks.map((t) => [t.id, t.assignee]), [['RN-TST-010', 'CLAUDE']]);
+  assert.equal(seat(st, 'CLAUDE').tasks[0].state, 'ACK');
+  assert.equal(seat(st, 'CLAUDE').liveness, 'ONLINE');
+  assert.equal(seat(st, 'NOVA').last_activity, null);
+});

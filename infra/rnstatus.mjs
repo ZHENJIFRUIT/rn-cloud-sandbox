@@ -4,7 +4,7 @@
 // No evidence → UNKNOWN. Nothing is inferred from silence, nothing is invented.
 //
 // Protocol (one line each, anywhere in a comment):
-//   task:      comment STARTING with 【NOVA｜RN-AREA-123｜...】 (opens task RN-AREA-123)
+//   task:      comment STARTING with 【NOVA｜RN-AREA-123｜...】, or an issue titled [RN→SEAT] RN-AREA-123 …
 // Fenced code blocks and > quotes are ignored; only the Owner account and known bots are read.
 //   receipt:   RN-AREA-123 | ROLE | ACK | ...       (also DONE, BLOCKED, NACK)
 //   heartbeat: RN-HB | ROLE | <ISO time> | <channel> | <evidence, e.g. session id>
@@ -59,6 +59,12 @@ export function parseEvents(comments, { owners = DEFAULT_OWNERS } = {}) {
     const botSeat = BOT_SEATS[login];
     const ref = { comment_id: c.id, url: c.html_url, at: c.created_at, author_login: login, source: c.source };
     if (!botSeat && !owners.includes(login)) { flags.push({ kind: 'UNTRUSTED_AUTHOR_IGNORED', ...ref }); continue; }
+    // A task issue "[RN→SEAT] RN-AREA-123 …" opened by an allowed author is a task, not activity.
+    if (c.task_issue) {
+      const ti = /^\[RN→([A-Z]+)\] (RN-[A-Z]+-\d{3})(?=\s|$)/.exec(c.body ?? '');
+      if (ti && !botSeat && SEATS.includes(ti[1]) && !tasks.has(ti[2])) tasks.set(ti[2], { id: ti[2], assignee: ti[1], opened_at: c.created_at, url: c.html_url, issue: c.id });
+      continue;
+    }
     const declared = botSeat ? null : declaredAuthor(c.body);
     const identity = botSeat ? 'PLATFORM_VERIFIED' : 'SELF_DECLARED';
     const lines = liveLines(c.body);
@@ -173,6 +179,13 @@ export async function fetchComments(repo, issue, prs) {
     all.push(...(await gh(`repos/${repo}/issues/${pr}/comments`)).map(tag(`pr#${pr}`)));
     const reviews = await gh(`repos/${repo}/pulls/${pr}/reviews`);
     all.push(...reviews.map((r) => ({ id: r.id, user: r.user, created_at: r.submitted_at, body: r.body ?? '', html_url: r.html_url, source: `pr#${pr}/review` })));
+  }
+  // Task issues (title prefix "[RN→"), and their comments, are part of the board too.
+  const issues = await gh(`repos/${repo}/issues?state=all&sort=created&direction=asc`);
+  for (const i of issues) {
+    if (i.pull_request || !/^\[RN→/.test(i.title ?? '') || i.number === issue) continue;
+    all.push({ id: i.number, user: i.user, created_at: i.created_at, body: i.title, html_url: i.html_url, source: `task-issue#${i.number}`, task_issue: true });
+    all.push(...(await gh(`repos/${repo}/issues/${i.number}/comments`)).map(tag(`task-issue#${i.number}`)));
   }
   return all.sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
 }
