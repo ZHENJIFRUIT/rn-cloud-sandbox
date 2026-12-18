@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildStatus, declaredAuthor, parseEvents, HEARTBEAT_FRESH_MIN } from '../infra/rnstatus.mjs';
 
-const OWNER = { login: 'owner-account' };
+const OWNER = { login: 'ZHENJIFRUIT' };
+const STRANGER = { login: 'someone-else' };
 const BOT = { login: 'chatgpt-codex-connector[bot]' };
 let n = 0;
 const c = (user, at, body) => ({ id: ++n, user, created_at: at, body, html_url: `https://example.test/c/${n}`, source: 'issue#2' });
@@ -46,8 +47,7 @@ test('a comment headed by one seat cannot answer for another (flagged, not credi
   ], '2026-01-01T01:00:00Z');
   assert.equal(seat(st, 'DOT').tasks[0].state, 'NO_RECEIPT');
   assert.equal(seat(st, 'CLAUDE').tasks[0].state, 'ACK');
-  const kinds = st.flags.map((f) => f.kind).sort();
-  assert.deepEqual(kinds, ['MULTI_SEAT_RECEIPTS_IN_ONE_COMMENT', 'RECEIPT_SEAT_MISMATCH']);
+  assert.deepEqual(st.flags.map((f) => f.kind), ['RECEIPT_SEAT_MISMATCH']);
 });
 
 test('bot account is platform-verified and may only speak for its own seat', () => {
@@ -73,4 +73,48 @@ test('heartbeat posted under another seat heading is ignored and flagged', () =>
   assert.equal(ev.heartbeats[0].consistent, false);
   const st = buildStatus([c(OWNER, '2026-01-01T00:00:00Z', '【NOVA｜RN-ABC-002｜x】\nRN-HB | DOT | 2026-01-01T00:00:00Z | x | y')], '2026-01-01T00:10:00Z');
   assert.equal(seat(st, 'DOT').liveness, 'UNKNOWN');
+});
+
+test('CODEX R1 P1: a headless comment naming several seats credits nobody', () => {
+  const st = buildStatus([
+    c(OWNER, '2026-01-01T00:00:00Z', '【NOVA｜RN-ABC-001｜go】'),
+    c(OWNER, '2026-01-01T00:05:00Z', 'RN-ABC-001 | CLAUDE | DONE\nRN-ABC-001 | DOT | DONE\nRN-HB | CLAUDE | x | y | z\nRN-HB | DOT | x | y | z'),
+    c(OWNER, '2026-01-01T00:06:00Z', 'RN-HB | CLAUDE | x | y | z\nRN-HB | MAYA | x | y | z'),
+  ], '2026-01-01T00:10:00Z');
+  for (const s of ['CLAUDE', 'DOT', 'MAYA']) {
+    assert.equal(seat(st, s).liveness, 'UNKNOWN');
+    assert.equal(seat(st, s).last_activity, null);
+    assert.equal(seat(st, s).tasks[0].state, 'NO_RECEIPT');
+  }
+  assert.equal(st.flags.filter((f) => f.kind === 'AMBIGUOUS_MULTI_SEAT_COMMENT_IGNORED').length, 2);
+});
+
+test('CODEX R1 P1: fenced and quoted protocol examples are not events', () => {
+  const st = buildStatus([
+    c(OWNER, '2026-01-01T00:00:00Z', '【NOVA｜RN-ABC-001｜go】'),
+    c(BOT, '2026-01-01T00:05:00Z', 'Example:\n```\nRN-ABC-001 | CODEX | DONE\nRN-HB | CODEX | x | y | z\n```\n~~~\nRN-ABC-001 | CODEX | ACK\n~~~\n> RN-HB | CODEX | x | y | z'),
+  ], '2026-01-01T00:10:00Z');
+  assert.equal(seat(st, 'CODEX').tasks[0].state, 'NO_RECEIPT');
+  assert.equal(seat(st, 'CODEX').liveness, 'UNKNOWN');
+  assert.equal(seat(st, 'CODEX').last_activity.identity, 'PLATFORM_VERIFIED');
+});
+
+test('CODEX R1 P2: only the configured Owner account may write self-declared events or tasks', () => {
+  const st = buildStatus([
+    c(OWNER, '2026-01-01T00:00:00Z', '【NOVA｜RN-ABC-001｜go】'),
+    c(STRANGER, '2026-01-01T00:01:00Z', '【NOVA｜RN-ABC-999｜fake】'),
+    c(STRANGER, '2026-01-01T00:05:00Z', '【MAYA】\nRN-ABC-001 | MAYA | DONE\nRN-HB | MAYA | x | y | z'),
+  ], '2026-01-01T00:10:00Z');
+  assert.deepEqual(st.tasks.map((t) => t.id), ['RN-ABC-001']);
+  assert.equal(seat(st, 'MAYA').tasks[0].state, 'NO_RECEIPT');
+  assert.equal(seat(st, 'MAYA').liveness, 'UNKNOWN');
+  assert.equal(seat(st, 'MAYA').last_activity, null);
+  assert.equal(st.flags.filter((f) => f.kind === 'UNTRUSTED_AUTHOR_IGNORED').length, 2);
+  const custom = buildStatus([c(STRANGER, '2026-01-01T00:05:00Z', '【MAYA】\nRN-HB | MAYA | x | y | z')], '2026-01-01T00:10:00Z', { owners: ['someone-else'] });
+  assert.equal(seat(custom, 'MAYA').liveness, 'ONLINE');
+});
+
+test('a task mention that is not the leading NOVA heading does not open a task', () => {
+  const st = buildStatus([c(OWNER, '2026-01-01T00:00:00Z', '【本機 CLAUDE】quoting 【NOVA｜RN-ABC-777｜x】')], '2026-01-01T00:10:00Z');
+  assert.deepEqual(st.tasks, []);
 });

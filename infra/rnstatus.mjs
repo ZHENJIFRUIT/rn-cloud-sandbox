@@ -4,7 +4,8 @@
 // No evidence → UNKNOWN. Nothing is inferred from silence, nothing is invented.
 //
 // Protocol (one line each, anywhere in a comment):
-//   task:      【NOVA｜RN-AREA-123｜...】            (opens task RN-AREA-123)
+//   task:      comment STARTING with 【NOVA｜RN-AREA-123｜...】 (opens task RN-AREA-123)
+// Fenced code blocks and > quotes are ignored; only the Owner account and known bots are read.
 //   receipt:   RN-AREA-123 | ROLE | ACK | ...       (also DONE, BLOCKED, NACK)
 //   heartbeat: RN-HB | ROLE | <ISO time> | <channel> | <evidence, e.g. session id>
 //
@@ -12,14 +13,14 @@
 // so markers in those comments are SELF-DECLARED. Only bot accounts GitHub itself attributes
 // (CODEX = chatgpt-codex-connector[bot]) are PLATFORM-VERIFIED. The output says which is which.
 //
-// Usage: node infra/rnstatus.mjs [--repo owner/name] [--issue 2] [--prs 1] [--now ISO] [--json]
+// Usage: node infra/rnstatus.mjs [--repo owner/name] [--issue 2] [--prs 1] [--owners a,b] [--now ISO] [--json]
 //        node infra/rnstatus.mjs --fixture file.json   (offline, for tests)
 
 export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'DOT', 'MAYA'];
 export const BOT_SEATS = { 'chatgpt-codex-connector[bot]': 'CODEX' };
+export const DEFAULT_OWNERS = ['ZHENJIFRUIT'];
 export const HEARTBEAT_FRESH_MIN = 90; // hourly schedule + slack
 const VERBS = new Set(['ACK', 'DONE', 'BLOCKED', 'NACK']);
-const TASK_RE = /【NOVA｜(RN-[A-Z]+-\d{3})｜/g;
 const RECEIPT_RE = /^\s*(RN-[A-Z]+-\d{3})\s*\|\s*([A-Z]+)\s*\|\s*([A-Z]+)\b/;
 const HB_RE = /^\s*RN-HB\s*\|\s*([A-Z]+)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(.*)$/;
 
@@ -30,8 +31,24 @@ export function declaredAuthor(body) {
   return SEATS.find((s) => new RegExp(`(^|[^A-Z])${s}([^A-Z]|$)`).test(m[1])) ?? null;
 }
 
+// Protocol lines count only in live text: fenced code blocks (``` / ~~~) and "> " quotes are examples.
+export function liveLines(body) {
+  const out = [];
+  let fence = null;
+  for (const line of (body ?? '').split('\n')) {
+    const f = /^\s*(```|~~~)/.exec(line);
+    if (f) { if (!fence) fence = f[1]; else if (f[1] === fence) fence = null; continue; }
+    if (fence || /^\s*>/.test(line)) continue;
+    out.push(line);
+  }
+  return out;
+}
+
 // comments: [{id, user:{login}, created_at, body, html_url, source}]
-export function parseEvents(comments) {
+// opts.owners: logins allowed to write SELF_DECLARED events (the shared Owner account).
+// Attribution is decided once per comment: bot seat, else the leading heading, else the single seat
+// all its protocol lines name. A comment naming several seats without a heading credits nobody.
+export function parseEvents(comments, { owners = DEFAULT_OWNERS } = {}) {
   const tasks = new Map();
   const receipts = [];
   const heartbeats = [];
@@ -40,34 +57,40 @@ export function parseEvents(comments) {
   for (const c of comments) {
     const login = c.user?.login ?? '';
     const botSeat = BOT_SEATS[login];
-    const declared = declaredAuthor(c.body);
-    const verified = Boolean(botSeat);
-    const seat = botSeat ?? declared;
     const ref = { comment_id: c.id, url: c.html_url, at: c.created_at, author_login: login, source: c.source };
-    if (seat) activity.push({ seat, ...ref, identity: verified ? 'PLATFORM_VERIFIED' : 'SELF_DECLARED' });
-    for (const m of (c.body ?? '').matchAll(TASK_RE)) {
-      if (!tasks.has(m[1])) tasks.set(m[1], { id: m[1], opened_at: c.created_at, url: c.html_url, comment_id: c.id });
-    }
-    const rolesInComment = new Set();
-    for (const line of (c.body ?? '').split('\n')) {
+    if (!botSeat && !owners.includes(login)) { flags.push({ kind: 'UNTRUSTED_AUTHOR_IGNORED', ...ref }); continue; }
+    const declared = botSeat ? null : declaredAuthor(c.body);
+    const identity = botSeat ? 'PLATFORM_VERIFIED' : 'SELF_DECLARED';
+    const lines = liveLines(c.body);
+    const rs = [];
+    const hs = [];
+    for (const line of lines) {
       const r = RECEIPT_RE.exec(line);
-      if (r && SEATS.includes(r[2]) && VERBS.has(r[3])) {
-        rolesInComment.add(r[2]);
-        const consistent = verified ? botSeat === r[2] : declared === null || declared === r[2];
-        receipts.push({ task: r[1], seat: r[2], verb: r[3], consistent, identity: verified ? 'PLATFORM_VERIFIED' : 'SELF_DECLARED', line: line.trim().slice(0, 200), ...ref });
-        if (!consistent) flags.push({ kind: 'RECEIPT_SEAT_MISMATCH', seat: r[2], declared: declared ?? botSeat, ...ref });
-      }
+      if (r && SEATS.includes(r[2]) && VERBS.has(r[3])) rs.push({ task: r[1], seat: r[2], verb: r[3], line: line.trim().slice(0, 200) });
       const h = HB_RE.exec(line);
       if (h && SEATS.includes(h[1])) {
         const claimed = Date.parse(h[2]);
-        const consistent = verified ? botSeat === h[1] : declared === null || declared === h[1];
-        heartbeats.push({ seat: h[1], claimed_at: Number.isNaN(claimed) ? null : new Date(claimed).toISOString(), channel: h[3], evidence: h[4].trim().slice(0, 200), consistent, ...ref });
-        if (!consistent) flags.push({ kind: 'HEARTBEAT_SEAT_MISMATCH', seat: h[1], declared: declared ?? botSeat, ...ref });
+        hs.push({ seat: h[1], claimed_at: Number.isNaN(claimed) ? null : new Date(claimed).toISOString(), channel: h[3], evidence: h[4].trim().slice(0, 200) });
       }
     }
-    // A comment without a heading still counts as activity of the single seat its receipts name.
-    if (!seat && rolesInComment.size === 1) activity.push({ seat: [...rolesInComment][0], ...ref, identity: 'SELF_DECLARED' });
-    if (rolesInComment.size > 1) flags.push({ kind: 'MULTI_SEAT_RECEIPTS_IN_ONE_COMMENT', seats: [...rolesInComment], ...ref });
+    const named = new Set([...rs, ...hs].map((e) => e.seat));
+    let seat = botSeat ?? declared;
+    if (!seat && named.size === 1) seat = [...named][0];
+    if (!seat && named.size > 1) flags.push({ kind: 'AMBIGUOUS_MULTI_SEAT_COMMENT_IGNORED', seats: [...named], ...ref });
+    if (seat) activity.push({ seat, ...ref, identity });
+    // Tasks are opened only by a NOVA-headed comment from an allowed author, at its heading.
+    const t = /^\s*【NOVA｜(RN-[A-Z]+-\d{3})｜/.exec(c.body ?? '');
+    if (t && !botSeat && declared === 'NOVA' && !tasks.has(t[1])) tasks.set(t[1], { id: t[1], opened_at: c.created_at, url: c.html_url, comment_id: c.id });
+    for (const e of rs) {
+      const consistent = seat === e.seat;
+      receipts.push({ ...e, consistent, identity, ...ref });
+      if (!consistent && seat) flags.push({ kind: 'RECEIPT_SEAT_MISMATCH', seat: e.seat, attributed: seat, ...ref });
+    }
+    for (const e of hs) {
+      const consistent = seat === e.seat;
+      heartbeats.push({ ...e, consistent, ...ref });
+      if (!consistent && seat) flags.push({ kind: 'HEARTBEAT_SEAT_MISMATCH', seat: e.seat, attributed: seat, ...ref });
+    }
   }
   return { tasks: [...tasks.values()], receipts, heartbeats, activity, flags };
 }
@@ -98,8 +121,8 @@ export function seatStatus(seat, ev, nowIso) {
   };
 }
 
-export function buildStatus(comments, nowIso) {
-  const ev = parseEvents(comments);
+export function buildStatus(comments, nowIso, opts) {
+  const ev = parseEvents(comments, opts);
   return {
     generated_at: nowIso,
     rule: 'Derived only from GitHub comments listed in sources; no evidence = UNKNOWN / NO_RECEIPT.',
@@ -157,7 +180,8 @@ async function main(argv) {
     const prs = (arg('--prs', '1') || '').split(',').filter(Boolean).map(Number);
     comments = await fetchComments(arg('--repo', 'ZHENJIFRUIT/rn-cloud-sandbox'), Number(arg('--issue', '2')), prs);
   }
-  const st = buildStatus(comments, now);
+  const owners = (arg('--owners', DEFAULT_OWNERS.join(',')) || '').split(',').filter(Boolean);
+  const st = buildStatus(comments, now, { owners });
   process.stdout.write(argv.includes('--json') ? `${JSON.stringify(st, null, 2)}\n` : `${toMarkdown(st)}\n`);
 }
 
