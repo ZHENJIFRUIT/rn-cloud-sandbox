@@ -147,18 +147,23 @@ export function toMarkdown(st) {
   return `${head}\n${rows.join('\n')}${flags}\n\n產生時間 ${st.generated_at}；${st.rule}`;
 }
 
-async function gh(path) {
+export const MAX_PAGES = 100;
+
+export async function gh(path, fetchImpl = globalThis.fetch) {
+  const fetch = fetchImpl;
   const headers = { accept: 'application/vnd.github+json', 'user-agent': 'rn-status' };
   if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   const out = [];
-  for (let page = 1; page < 20; page++) {
+  // Follow every page; never present a truncated history as current status.
+  for (let page = 1; ; page++) {
+    if (page > MAX_PAGES) throw new Error(`refusing truncated history: ${path} has more than ${MAX_PAGES * 100} items`);
     const res = await fetch(`https://api.github.com/${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, { headers });
     if (!res.ok) throw new Error(`GitHub ${res.status} for ${path}`);
     const batch = await res.json();
+    if (!Array.isArray(batch)) throw new Error(`unexpected GitHub response for ${path}`);
     out.push(...batch);
-    if (batch.length < 100) break;
+    if (batch.length < 100) return out;
   }
-  return out;
 }
 
 export async function fetchComments(repo, issue, prs) {

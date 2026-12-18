@@ -1,7 +1,7 @@
 // Fictional fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildStatus, declaredAuthor, parseEvents, HEARTBEAT_FRESH_MIN } from '../infra/rnstatus.mjs';
+import { buildStatus, declaredAuthor, parseEvents, gh, HEARTBEAT_FRESH_MIN, MAX_PAGES } from '../infra/rnstatus.mjs';
 
 const OWNER = { login: 'ZHENJIFRUIT' };
 const STRANGER = { login: 'someone-else' };
@@ -127,4 +127,18 @@ test('CODEX R2 P2: a heartbeat without channel or evidence does not count', () =
   assert.equal(seat(st, 'MAYA').liveness, 'UNKNOWN');
   assert.equal(seat(st, 'DOT').liveness, 'UNKNOWN');
   assert.equal(st.flags.filter((f) => f.kind === 'HEARTBEAT_MISSING_EVIDENCE_IGNORED').length, 2);
+});
+
+test('CODEX R3 P2: pagination reads past page 19 and refuses truncated history', async () => {
+  const pages = (total) => async (url) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    const start = (page - 1) * 100;
+    const items = Array.from({ length: Math.max(0, Math.min(100, total - start)) }, (_, i) => ({ id: start + i }));
+    return { ok: true, json: async () => items };
+  };
+  const got = await gh('repos/x/y/issues/2/comments', pages(1901));
+  assert.equal(got.length, 1901);
+  assert.equal(got.at(-1).id, 1900);
+  await assert.rejects(gh('repos/x/y/issues/2/comments', pages(MAX_PAGES * 100 + 1)), /truncated/);
+  await assert.rejects(gh('p', async () => ({ ok: false, status: 403 })), /403/);
 });
