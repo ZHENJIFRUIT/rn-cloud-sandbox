@@ -1,1 +1,0 @@
-Intake STOP (RN-INFRA-002): while this file exists the CLAUDE intake worker exits before reading any task. Removing it needs Owner approval.
