@@ -18,9 +18,10 @@ export function hasAudio(file) {
 export function filterGraph({ duration, delayMs, voiceLufs, withBgm }) {
   const d = duration.toFixed(3);
   const voice = `[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=${voiceLufs}:TP=-2:LRA=7,aresample=48000,adelay=${delayMs}|${delayMs},apad,atrim=0:${d},asplit=3[v_mix][v_sc][v_out]`;
-  if (!withBgm) return `${voice};[v_mix]anull[mix];[v_sc]anullsink;[v_out]anull[voice];anullsrc=r=48000:cl=stereo,atrim=0:${d}[bgm]`;
-  const bgm = `[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${d}[bgm_in];[bgm_in][v_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=400:makeup=1[bgm_d];[bgm_d]asplit=2[bgm_mix][bgm]`;
-  return `${voice};${bgm};[v_mix][bgm_mix]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89[mix];[v_out]anull[voice]`;
+  const full = `apad=whole_dur=${d},atrim=0:${d}`;
+  if (!withBgm) return `${voice};[v_mix]${full}[mix];[v_sc]anullsink;[v_out]${full}[voice];anullsrc=r=48000:cl=stereo,atrim=0:${d}[bgm]`;
+  const bgm = `[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${d}[bgm_in];[bgm_in][v_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=400:makeup=1[bgm_d];[bgm_d]${full},asplit=2[bgm_mix][bgm]`;
+  return `${voice};${bgm};[v_mix][bgm_mix]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89,${full}[mix];[v_out]${full}[voice]`;
 }
 
 export function dub({ video, voice, out, delay = 0.3, voiceLufs = -16 }) {

@@ -49,8 +49,10 @@ export function analyze(out, voice, bgm, { win = 0.5, lag = 0 } = {}) {
   for (let i = 0; i < n; i++) { ref[i] = voice[i] + bgm[i]; const o = out[i + lag] ?? 0; res[i] = o - ref[i]; }
   const W = Math.round(win * SR);
   const windows = [];
-  for (let a = 0; a + W <= n; a += W) {
-    windows.push({ t: Number((a / SR).toFixed(2)), voice: rmsDb(voice, a, a + W), music: rmsDb(bgm, a, a + W), mix: rmsDb(ref, a, a + W), residual: rmsDb(res, a, a + W) });
+  // Every sample belongs to a window: the last one may be shorter (its RMS uses its real length).
+  for (let a = 0; a < n; a += W) {
+    const e = Math.min(n, a + W);
+    windows.push({ t: Number((a / SR).toFixed(2)), seconds: Number(((e - a) / SR).toFixed(3)), voice: rmsDb(voice, a, e), music: rmsDb(bgm, a, e), mix: rmsDb(ref, a, e), residual: rmsDb(res, a, e) });
   }
   return { windows, mix_db: rmsDb(ref), residual_db: rmsDb(res) };
 }
@@ -63,7 +65,7 @@ const median = (xs) => { const s = [...xs].sort((p, q) => p - q); return s.lengt
 
 // Thresholds are named so the report states exactly what was required.
 export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, speechDb = -35, residualGap = 15, windowResidualGap = 10, quietDb = -50, quietResidualCeiling = -45 } = {}) {
-  const speech = a.windows.filter((w) => w.voice > speechDb);
+  const speech = a.windows.filter((w) => w.voice > speechDb && w.seconds >= 0.25);
   const gaps = speech.map((w) => w.voice - w.music);
   const worst = speech.reduce((m, w) => (m && m.voice - m.music <= w.voice - w.music ? m : w), null);
   // Loud windows: residual well below the mix. Quiet windows (pauses): residual under an absolute ceiling,
@@ -73,7 +75,7 @@ export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, spee
   return [
     { name: 'delivered_audio_matches_stems', ok: a.mix_db - a.residual_db >= residualGap && badRes.length === 0,
       detail: { mix_db: r(a.mix_db), residual_db: r(a.residual_db), min_gap_db: residualGap, quiet_window_ceiling_db: quietResidualCeiling, windows_failing: badRes.map((w) => w.t).slice(0, 20) } },
-    { name: 'voice_present', ok: speech.length * 0.5 >= 1, detail: { speech_seconds: speech.length * 0.5, speech_threshold_db: speechDb } },
+    { name: 'voice_present', ok: speech.reduce((t, w) => t + w.seconds, 0) >= 1, detail: { speech_seconds: Number(speech.reduce((t, w) => t + w.seconds, 0).toFixed(2)), speech_threshold_db: speechDb } },
     { name: 'voice_above_music', ok: speech.length > 0 && median(gaps) >= minGap && gaps.every((g) => g >= minWindowGap),
       detail: { median_gap_db: speech.length ? r(median(gaps)) : null, worst_window: worst && { t: worst.t, voice_db: r(worst.voice), music_db: r(worst.music) }, min_median_gap_db: minGap, min_window_gap_db: minWindowGap } },
     { name: 'music_still_audible', ok: speech.length > 0 && median(gaps) <= maxGap && speech.some((w) => w.music > -60),
@@ -107,7 +109,9 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) 
   for (let i = 0; i < ref.length; i++) ref[i] = Math.max(-32768, Math.min(32767, v[i] + b[i]));
   // Every decoded track must cover the whole video (±0.1 s encoder padding) before anything is compared,
   // so a short delivered track or short stems cannot hide behind the common prefix.
+  const src = pcm(source, '0:a:0');
   const cov = coverage({ delivered: o.length, voice_stem: v.length, music_stem: b.length }, dout);
+  cov.detail.source_audio = src.length;
   add('audio_covers_full_duration', cov.ok, cov.detail);
   const lag = bestLag(o, ref);
   const a = analyze(o, v, b, { lag });

@@ -71,6 +71,20 @@ test('CODEX R2 P2: short delivered audio or short stems fail coverage', () => {
   assert.equal(coverage({ delivered: 20 * SR, voice_stem: 2 * SR, music_stem: 2 * SR }, 20).ok, false);
 });
 
+test('CODEX R3 P2: the final partial window is checked too', () => {
+  const v = add(tone(20.4, -20, 300, 0, 20)); const b = tone(20.4, -35, 97, 0, 20);
+  const tampered = add(v, b, tone(20.4, -20, 1000, 20, 20.4));
+  const r = audioChecks(analyze(tampered, v, b));
+  assert.equal(byName(r).delivered_audio_matches_stems, false);
+  assert.deepEqual(r[0].detail.windows_failing, [20]);
+  assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).delivered_audio_matches_stems, true);
+});
+
+test('every output chain is padded to the full duration', () => {
+  const g = filterGraph({ duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
+  assert.equal((g.match(/apad=whole_dur=20\.042,atrim=0:20\.042/g) || []).length, 3);
+});
+
 test('bestLag finds an encoder delay', () => {
   let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5);
   const ref = Int16Array.from({ length: 2 * SR }, () => Math.round(6000 * rnd())); const out = new Int16Array(ref.length + 400); out.set(ref, 357);
