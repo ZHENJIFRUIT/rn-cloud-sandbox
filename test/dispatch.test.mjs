@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 // Fictional fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, parseDispatch, record, ROUTES, MAX_AGE_MIN, DAILY_CAP, windowState, gatedDecide } from '../dispatch/protocol.mjs';
+import { decide, parseDispatch, record, ROUTES, MAX_AGE_MIN, DAILY_CAP, windowState, gatedDecide, gatedRecord, WINDOW_WRITE_MARGIN_MIN } from '../dispatch/protocol.mjs';
 import { stopState, remoteStop } from '../dispatch/dispatch.mjs';
 import { fetchAsset } from '../media/fetch-asset.mjs';
 import { createHash } from 'node:crypto';
@@ -208,4 +208,43 @@ test('window: a stale replay of a listed id is still refused (age check runs fir
 test('window: the committed WINDOW.json is absent (closed) unless NOVA opened one', () => {
   const p = new URL('../dispatch/WINDOW.json', import.meta.url);
   if (existsSync(p)) assert.equal(typeof JSON.parse(readFileSync(p, 'utf8')).approvedBy, 'string');
+});
+
+const CO = { stop: false, now: NOW, seat: 'CLAUDE' };
+test('CODEX R5 P1: every record result is gated by window membership', () => {
+  const a = cmt(D('D-20260101-001'));
+  for (const r of ['rejected', 'blocked', 'claimed', 'done']) assert.equal(gatedRecord(empty, a, INBOX, r, CO, WIN).reason, 'EVENT_NOT_IN_WINDOW', r);
+  // an existing claim of an unlisted event can never be completed inside the window
+  const pre = record(empty, a, INBOX, 'claimed', CO).ledger;
+  assert.equal(gatedRecord(pre, a, INBOX, 'done', CO, WIN).code, 8);
+  // the listed event goes through claim and done
+  const c = cmt(D('D-20260101-003'));
+  const l = gatedRecord(empty, c, INBOX, 'claimed', CO, WIN);
+  assert.ok(l.ok);
+  assert.ok(gatedRecord(l.ledger, c, INBOX, 'done', CO, WIN).ok);
+});
+
+test('CODEX R5 P1: the CLI has no time override; the gate reads the real clock', () => {
+  const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /--now/);
+  assert.match(src, /const clock = \(\) => new Date\(\)\.toISOString\(\)/);
+});
+
+test('CODEX R5 P2: unlisted events stay silent even when edited, malformed or capped', () => {
+  const edited = cmt(D('D-20260101-001'), { updated_at: '2026-01-01T02:00:05Z' });
+  assert.equal(gatedDecide(empty, edited, INBOX, CO, WIN).code, 8);
+  const badKind = cmt(D('D-20260101-002', 'CLAUDE', 'rm-rf'));
+  assert.equal(gatedDecide(empty, badKind, INBOX, CO, WIN).code, 8);
+  let ledger = empty;
+  for (let i = 1; i <= DAILY_CAP.CLAUDE; i++) ledger = record(ledger, cmt(D(`D-20260101-0${10 + i}`, 'CLAUDE', 'ack-smoke', `RN-TST-0${10 + i}`)), INBOX, 'claimed', CO).ledger;
+  assert.equal(gatedDecide(ledger, cmt(D('D-20260101-099')), INBOX, CO, WIN).code, 8);
+  assert.equal(gatedDecide(empty, cmt('no dispatch line at all'), INBOX, CO, WIN).code, 8);
+});
+
+test('CODEX R5 P2: no write may start in the last minutes of the window', () => {
+  const closes = Date.parse(WIN.closes);
+  assert.equal(windowState(WIN, new Date(closes - WINDOW_WRITE_MARGIN_MIN * 60_000).toISOString()).reason, 'WINDOW_CLOSED');
+  assert.equal(windowState(WIN, new Date(closes - WINDOW_WRITE_MARGIN_MIN * 60_000 - 1000).toISOString()).open, true);
+  const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
+  assert.match(src, /gate\(\); \/\/ last check immediately before the write\n  writeFileSync\(LEDGER/);
 });

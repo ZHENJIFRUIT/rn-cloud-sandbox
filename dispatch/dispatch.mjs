@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { decide, record, MAX_AGE_MIN, windowState, gatedDecide } from './protocol.mjs';
+import { MAX_AGE_MIN, windowState, gatedDecide, gatedRecord } from './protocol.mjs';
 
 export const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,13 +56,15 @@ function main(argv) {
   const out = (o) => { process.stdout.write(`${JSON.stringify(o)}\n`); process.exit(o.code ?? (o.ok ? 0 : 2)); };
   const cmd = argv[0];
   const seat = arg('--seat');
-  const now = arg('--now', new Date().toISOString());
+  // Always the real clock: no time override exists, so an expired window cannot be reopened.
+  const clock = () => new Date().toISOString();
   if (!['find', 'check', 'record', 'stop'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
   const s = stopState({ remote: remoteStop });
   if (s.stop) out({ ok: false, code: 3, reason: 'STOP', why: s.why });
   const win = loadWindow();
-  const ws = windowState(win, now);
-  if (!ws.open) out({ ok: false, code: 3, reason: ws.reason });
+  const gate = () => { const w = windowState(win, clock()); if (!w.open) out({ ok: false, code: 3, reason: w.reason }); };
+  gate(); // read the clock AFTER the remote STOP lookup
+  let now = clock();
   if (cmd === 'stop') out({ ok: true, code: 0, reason: 'NO_STOP' });
   const ledger = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : { entries: [] };
   if (cmd === 'find') {
@@ -82,10 +84,11 @@ function main(argv) {
   if (!Number.isInteger(id) || id < 1) out({ ok: false, code: 2, reason: 'USAGE' });
   let comment; let inbox;
   try { comment = ghJson(`repos/${REPO}/issues/comments/${id}`); inbox = inboxOf(comment); } catch (e) { out({ ok: false, code: 2, reason: 'FETCH_FAILED' }); }
+  gate(); now = clock(); // re-check after the network calls
   if (cmd === 'check') out(gatedDecide(ledger, comment, inbox, { stop: false, now, seat }, win));
-  if (arg('--result') === 'claimed') { const g = gatedDecide(ledger, comment, inbox, { stop: false, now, seat }, win); if (!g.ok) out(g); }
-  const r = record(ledger, comment, inbox, arg('--result'), { stop: false, now, seat, session: arg('--session', 'unknown'), note: arg('--note', '') });
+  const r = gatedRecord(ledger, comment, inbox, arg('--result'), { stop: false, now, seat, session: arg('--session', 'unknown'), note: arg('--note', '') }, win);
   if (!r.ok) out(r);
+  gate(); // last check immediately before the write
   writeFileSync(LEDGER, `${JSON.stringify(r.ledger, null, 2)}\n`);
   out({ ok: true, code: 0, reason: 'RECORDED', entries: r.ledger.entries.length });
 }

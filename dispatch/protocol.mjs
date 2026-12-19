@@ -116,6 +116,9 @@ export function record(ledger, comment, inbox, result, { stop, now, seat, sessio
 // order they must complete in; it closes by itself, so a lost or failed session cannot leave work enabled.
 // WINDOW.json: { approvedBy, opens, closes, allow: { SEAT: [eventId] }, order: [eventId] }
 export const WINDOW_MAX_HOURS = 6;
+// No command may start a write in the last minutes of a window, so a write that follows a passing gate
+// still lands before the window closes.
+export const WINDOW_WRITE_MARGIN_MIN = 5;
 export function windowState(w, now) {
   if (!w || typeof w !== 'object') return { open: false, code: 3, reason: 'NO_WINDOW' };
   const o = Date.parse(w.opens); const c = Date.parse(w.closes); const t = Date.parse(now);
@@ -125,18 +128,39 @@ export function windowState(w, now) {
     return { open: false, code: 3, reason: 'BAD_WINDOW' };
   }
   if (t < o) return { open: false, code: 3, reason: 'WINDOW_NOT_OPEN' };
-  if (t >= c) return { open: false, code: 3, reason: 'WINDOW_CLOSED' };
+  if (t >= c - WINDOW_WRITE_MARGIN_MIN * 60_000) return { open: false, code: 3, reason: 'WINDOW_CLOSED' };
   return { open: true };
 }
-// d: an ok decide() result. Not listed → silent (8). Listed but an earlier event is not done → 7 (answered once).
-export function windowAllows(w, d, ledger) {
-  if (!(w.allow?.[d.seat] ?? []).includes(d.eventId)) return { ok: false, code: 8, reason: 'EVENT_NOT_IN_WINDOW', eventId: d.eventId };
-  const before = w.order.slice(0, w.order.indexOf(d.eventId));
+// Window membership comes FIRST, before any other verdict, so an unlisted event is always silent (8): it can
+// never be recorded, rejected, blocked or answered, whatever its age, edit state, shape or cap status.
+export function windowMember(w, comment, inbox, seat) {
+  const p = parseDispatch(comment, inbox);
+  if (!p.eventId || !(w?.allow?.[seat] ?? []).includes(p.eventId)) return { ok: false, code: 8, reason: 'EVENT_NOT_IN_WINDOW', eventId: p.eventId ?? null };
+  return { ok: true, eventId: p.eventId };
+}
+// Listed, but an earlier event in the window's order is not done yet → 7 (answered once).
+export function windowOrder(w, eventId, ledger) {
+  const before = w.order.slice(0, w.order.indexOf(eventId));
   const done = new Set((ledger.entries ?? []).filter((e) => e.result === 'done').map((e) => e.eventId));
-  if (!before.every((x) => done.has(x))) return { ok: false, code: 7, reason: 'OUT_OF_ORDER', eventId: d.eventId };
-  return d;
+  return before.every((x) => done.has(x)) ? { ok: true } : { ok: false, code: 7, reason: 'OUT_OF_ORDER', eventId };
 }
 export function gatedDecide(ledger, comment, inbox, opts, w) {
+  const m = windowMember(w, comment, inbox, opts.seat);
+  if (!m.ok) return m;
   const d = decide(ledger, comment, inbox, opts);
-  return d.ok ? windowAllows(w, d, ledger) : d;
+  if (!d.ok) return d;
+  const o = windowOrder(w, d.eventId, ledger);
+  return o.ok ? d : o;
+}
+// Every ledger write in a window: the comment must be a member; 'done' must close a claim of this seat whose
+// event is listed; 'claimed' must pass the full gated decision.
+export function gatedRecord(ledger, comment, inbox, result, opts, w) {
+  const m = windowMember(w, comment, inbox, opts.seat);
+  if (!m.ok) return m;
+  if (result === 'claimed') { const g = gatedDecide(ledger, comment, inbox, opts, w); if (!g.ok) return g; }
+  if (result === 'done') {
+    const claim = (ledger.entries ?? []).find((e) => e.commentId === comment?.id && e.result === 'claimed');
+    if (!claim || claim.seat !== opts.seat || !(w.allow?.[opts.seat] ?? []).includes(claim.eventId)) return { ok: false, code: 8, reason: 'EVENT_NOT_IN_WINDOW' };
+  }
+  return record(ledger, comment, inbox, result, opts);
 }
