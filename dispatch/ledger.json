@@ -1,1 +1,15 @@
-{ "entries": [] }
+{
+  "entries": [
+    {
+      "at": "2026-12-19T14:40:55.838Z",
+      "result": "claimed",
+      "seat": "CLAUDE",
+      "commentId": 7868971873,
+      "eventId": "D-20261219-003",
+      "taskId": "RN-INFRA-007",
+      "kind": "ack-smoke",
+      "session": "cse_015a1nFpXP2nXV5zbi37ZXvF",
+      "note": ""
+    }
+  ]
+}
