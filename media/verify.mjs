@@ -3,10 +3,11 @@
 // accent and naturalness still need a listener):
 //   1 duration within ±0.15 s of the source (and of --expect-seconds if given)
 //   2 picture kept: the output video stream's packets have the same MD5 as the source's
-//   3 voice above music: while the voice speaks, voice stem mean volume ≥ music stem + --min-gap dB
+//   3 voice above music: while the voice speaks, voice stem mean volume ≥ music stem + --min-gap dB,
+//     and music still audible: gap ≤ --max-gap dB (the original music must be kept, not erased)
 //   4 no clipping: final mix true peak below -0.5 dBFS
 //   5 sha256 of the output, for handoff integrity
-//   node media/verify.mjs --source in.mp4 --out out.mp4 [--expect-seconds 20] [--min-gap 8]
+//   node media/verify.mjs --source in.mp4 --out out.mp4 [--expect-seconds 20] [--min-gap 8] [--max-gap 20]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -40,7 +41,7 @@ function regionVolume(file, regions) {
   return meanVolume(ff(['-i', file, '-af', `aselect='${expr}',volumedetect`, '-f', 'null', '-']));
 }
 
-export function verify({ source, out, expectSeconds, minGap = 8 }) {
+export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
   const ds = duration(source);
@@ -55,7 +56,9 @@ export function verify({ source, out, expectSeconds, minGap = 8 }) {
   const voice = regions.length ? regionVolume(`${out}.voice.wav`, regions) : -Infinity;
   const bgm = regions.length ? regionVolume(`${out}.bgm.wav`, regions) : -Infinity;
   add('voice_present', regions.length > 0 && voice > -40, { regions, voice_mean_db: voice });
-  add('voice_above_music', voice - bgm >= minGap, { voice_mean_db: voice, music_mean_db: bgm, gap_db: Number((voice - bgm).toFixed(1)), min_gap_db: minGap });
+  const gap = Number((voice - bgm).toFixed(1));
+  add('voice_above_music', voice - bgm >= minGap, { voice_mean_db: voice, music_mean_db: bgm, gap_db: gap, min_gap_db: minGap });
+  add('music_still_audible', bgm > -Infinity && voice - bgm <= maxGap, { music_mean_db: bgm, gap_db: gap, max_gap_db: maxGap });
   const peak = /Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(ff(['-i', out, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-']).split('Summary:').pop() ?? '');
   const tp = peak ? Number(peak[1]) : NaN;
   add('no_clipping', tp < -0.5, { true_peak_dbfs: tp });
@@ -66,7 +69,7 @@ export function verify({ source, out, expectSeconds, minGap = 8 }) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const a = process.argv.slice(2);
   const arg = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
-  const r = verify({ source: arg('--source'), out: arg('--out'), expectSeconds: arg('--expect-seconds') ? Number(arg('--expect-seconds')) : undefined, minGap: Number(arg('--min-gap', '8')) });
+  const r = verify({ source: arg('--source'), out: arg('--out'), expectSeconds: arg('--expect-seconds') ? Number(arg('--expect-seconds')) : undefined, minGap: Number(arg('--min-gap', '8')), maxGap: Number(arg('--max-gap', '20')) });
   console.log(JSON.stringify(r, null, 2));
   process.exit(r.ok ? 0 : 1);
 }

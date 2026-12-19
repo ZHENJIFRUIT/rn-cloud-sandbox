@@ -31,3 +31,25 @@ test('mean volume parsing, -inf means silent', () => {
   assert.equal(meanVolume('mean_volume: -inf dB'), -Infinity);
   assert.equal(meanVolume('nothing'), -Infinity);
 });
+
+import { parseVideoTask, dispatchArgv } from '../media/video-task.mjs';
+const H = 'a'.repeat(64);
+const good = ['kind: video-dub', 'source: SH-0001-source-v1/SH-0001_source_v1.mp4', `source-sha256: ${H}`, 'script: SH-0001-script-v1/script.txt', `script-sha256: ${H}`, 'voice-sid: 47', 'expect-seconds: 20'];
+
+test('video-dub task: all fields required, strict shapes, no extras', () => {
+  assert.ok(parseVideoTask(good).ok);
+  assert.equal(parseVideoTask(good.filter((l) => !l.startsWith('script:'))).reason, 'MISSING_FIELD_script');
+  assert.equal(parseVideoTask([...good, 'link: https://x']).reason, 'UNKNOWN_FIELD_link');
+  assert.equal(parseVideoTask([...good, 'voice-sid: 48']).reason, 'DUPLICATE_FIELD_voice-sid');
+  assert.equal(parseVideoTask(good.map((l) => l.startsWith('source:') ? 'source: ../etc/passwd' : l)).reason, 'BAD_FIELD_source');
+  assert.equal(parseVideoTask(good.map((l) => l.startsWith('source-sha256') ? 'source-sha256: XYZ' : l)).reason, 'BAD_FIELD_source-sha256');
+  assert.equal(parseVideoTask(good.map((l) => l.startsWith('expect-seconds') ? 'expect-seconds: 999' : l)).reason, 'BAD_FIELD_expect-seconds');
+  assert.equal(parseVideoTask(good.map((l) => l.startsWith('script:') ? 'script: a/b;rm -rf' : l)).reason, 'BAD_FIELD_script');
+});
+
+test('dispatch argv is built without a shell and pins the private produce workflow', () => {
+  const argv = dispatchArgv('RN-SH-0001', parseVideoTask(good).fields);
+  assert.deepEqual(argv.slice(0, 5), ['workflow', 'run', 'produce.yml', '-R', 'ZHENJIFRUIT/rn-assets-private']);
+  assert.ok(argv.includes('task=RN-SH-0001'));
+  assert.throws(() => dispatchArgv('RN-SH-0001; x', parseVideoTask(good).fields));
+});
