@@ -32,7 +32,10 @@ jobs:
           pip install --quiet torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cpu
           grep -v -E '^(--extra-index-url|deepspeed|onnxruntime-gpu|gradio|fastapi|tensorboard|torch==|torchaudio==)' bv/requirements.txt > req.txt
           echo "onnxruntime==1.16.0" >> req.txt
-          pip install --quiet -r req.txt
+          pip install --quiet "setuptools<70" wheel
+          pip install --quiet --no-build-isolation openai-whisper==20231117
+          grep -v '^openai-whisper' req.txt > req2.txt
+          pip install --quiet -r req2.txt
           df -h . | tail -1
       - name: Synthesize fictional zh-TW line
         if: steps.stop.outputs.stopped == '0'
