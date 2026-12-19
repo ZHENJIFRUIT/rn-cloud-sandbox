@@ -248,3 +248,11 @@ test('CODEX R5 P2: no write may start in the last minutes of the window', () => 
   const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
   assert.match(src, /gate\(\); \/\/ last check immediately before the write\n  writeFileSync\(LEDGER/);
 });
+
+test('CODEX R6 P1: the pre-write gate re-reads STOP (local and canonical) every time', () => {
+  const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
+  const g = src.slice(src.indexOf('const gate = () => {'), src.indexOf('};', src.indexOf('const gate = () => {')));
+  assert.match(g, /stopState\(\{ remote: remoteStop \}\)/);
+  assert.ok(g.indexOf('stopState') < g.indexOf('windowState'), 'STOP first, then the window on a fresh clock');
+  assert.equal((src.match(/\bgate\(\)/g) ?? []).length >= 3, true);
+});

@@ -59,11 +59,16 @@ function main(argv) {
   // Always the real clock: no time override exists, so an expired window cannot be reopened.
   const clock = () => new Date().toISOString();
   if (!['find', 'check', 'record', 'stop'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
-  const s = stopState({ remote: remoteStop });
-  if (s.stop) out({ ok: false, code: 3, reason: 'STOP', why: s.why });
   const win = loadWindow();
-  const gate = () => { const w = windowState(win, clock()); if (!w.open) out({ ok: false, code: 3, reason: w.reason }); };
-  gate(); // read the clock AFTER the remote STOP lookup
+  // gate = STOP (local + canonical, fail closed) THEN the window on a fresh clock read. Run at start, after the
+  // network calls, and immediately before the ledger write, so neither a raised STOP nor an expiry is missed.
+  const gate = () => {
+    const st = stopState({ remote: remoteStop });
+    if (st.stop) out({ ok: false, code: 3, reason: 'STOP', why: st.why });
+    const w = windowState(win, clock());
+    if (!w.open) out({ ok: false, code: 3, reason: w.reason });
+  };
+  gate();
   let now = clock();
   if (cmd === 'stop') out({ ok: true, code: 0, reason: 'NO_STOP' });
   const ledger = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : { entries: [] };
