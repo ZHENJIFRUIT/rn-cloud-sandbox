@@ -13,14 +13,14 @@ test('plan: three single-output steps, each padded to the full duration', () => 
   assert.deepEqual(steps.map((s) => s.at(-1)), ['o.mp4.voice.wav', 'o.mp4.bgm.wav', 'o.mp4']);
   for (const s of steps) assert.ok(s.join(' ').includes('asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042'));
   assert.match(steps[0].join(' '), /loudnorm=I=-16:.*aresample=48000,adelay=300\|300/);
-  assert.match(steps[1].join(' '), /\[m\]\[sc\]sidechaincompress=/);
+  assert.match(steps[1].join(' '), /volume='1':eval=frame/, 'no speech given → unity gain');
   assert.match(steps[2].join(' '), /amix=inputs=2:duration=longest:normalize=0,alimiter/);
   assert.deepEqual(steps[2].slice(steps[2].indexOf('-map'), steps[2].indexOf('-map') + 6), ['-map', '0:v:0', '-map', '[mix]', '-c:v', 'copy']);
 });
 
 test('plan without original audio makes a silent music stem of the full length', () => {
   const steps = plan({ ...P, withBgm: false });
-  assert.doesNotMatch(steps[1].join(' '), /sidechaincompress/);
+  assert.doesNotMatch(steps[1].join(' '), /volume=/);
   assert.ok(steps[1].includes('20.042'));
 });
 
@@ -137,15 +137,25 @@ test('CODEX PR#9 P2: narration that cannot fit is refused before any trimming', 
   assert.ok(body.indexOf('fitCheck(') < body.indexOf("execFileSync('ffmpeg'"), 'fit is checked before ffmpeg runs');
 });
 
-import { LOOKAHEAD_MS } from '../media/dub.mjs';
-test('ducking uses a lookahead sidechain (voice stem advanced) so music is down before a word starts', () => {
-  const [, step2] = plan({ video: 'v.mp4', voice: 'a.wav', out: 'o.mp4', duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
-  const fc = step2[step2.indexOf('-filter_complex') + 1];
-  assert.ok(LOOKAHEAD_MS > 0 && LOOKAHEAD_MS <= 300, 'lookahead no longer than the default voice delay');
-  const L = (LOOKAHEAD_MS / 1000).toFixed(3);
-  assert.ok(fc.includes(`[1:a]aformat=channel_layouts=stereo,asplit=2[va][vb];[va]atrim=start=${L},asetpts=N/SR/TB,asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042[vahead];`), 'advanced copy, full length');
-  assert.ok(fc.includes('[vb]asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042[vnow];'), 'un-advanced copy, full length');
-  assert.ok(fc.includes('[vahead][vnow]amix=inputs=2:duration=longest:normalize=0[sc];[m][sc]sidechaincompress'), 'sidechain = advanced + current voice, so it never releases before the word ends');
+import { speechIntervals, duckExpr, DUCK_DB } from '../media/dub.mjs';
+test('ducking envelope: speech stretches from silencedetect, music down from lead to hold, unity elsewhere', () => {
+  const log = 'silence_start: 0\nsilence_end: 0.3 | silence_duration: 0.3\nsilence_start: 3.69\nsilence_end: 6.0 | x\nsilence_start: 19.73\n';
+  assert.deepEqual(speechIntervals(log, 20.042), [[0.3, 3.69], [6, 19.73]]);
+  assert.deepEqual(speechIntervals('', 20), [[0, 20]]);
+  assert.deepEqual(speechIntervals('silence_start: 0\n', 20), []);
+  const e = duckExpr([[0.3, 3.69]]);
+  const at = (t) => Function('t', 'clip', 'max', `return ${e};`)(t, (x, lo, hi) => Math.min(hi, Math.max(lo, x)), Math.max);
+  const db = (t) => 20 * Math.log10(at(t));
+  assert.ok(Math.abs(db(0.0) + DUCK_DB) < 0.01, 'already fully ducked LEAD before the first word');
+  assert.ok(Math.abs(db(3.9) + DUCK_DB) < 0.01, 'still fully ducked during HOLD after the last word');
+  assert.equal(at(4.5), 1, 'music back to full between lines');
+  assert.equal(duckExpr([]), '1');
+  assert.doesNotMatch(duckExpr([[0.1, 1]]), /--/, 'negative ramp start stays parenthesised');
+});
+test('music stem: one input, envelope applied, full length kept', () => {
+  const [, step2] = plan({ video: 'v.mp4', voice: 'a.wav', out: 'o.mp4', duration: 20.042, delayMs: 0, voiceLufs: -16, withBgm: true, speech: [[0.3, 3.69]] });
+  const af = step2[step2.indexOf('-af') + 1];
+  assert.match(af, /^aresample=48000,aformat=channel_layouts=stereo,asetpts=N\/SR\/TB,apad=whole_dur=20\.042,atrim=0:20\.042,volume='1-\(1-0\.3162\)\*.+':eval=frame,asetpts=N\/SR\/TB,apad=whole_dur=20\.042,atrim=0:20\.042$/);
 });
 
 import { execFileSync } from 'node:child_process';

@@ -4,7 +4,7 @@
 // voice with a sidechain compressor). Needs ffmpeg/ffprobe on PATH. Writes the stems next to --out
 // (<out>.voice.wav, <out>.bgm.wav) so media/verify.mjs can measure voice vs music.
 //   node media/dub.mjs --video in.mp4 --voice voice.wav --out out.mp4 [--delay 0.3] [--voice-lufs -16]
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 export function probeDuration(file) {
   return Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim());
@@ -16,14 +16,43 @@ export function hasAudio(file) {
 
 // Pure: the three ffmpeg invocations, each with ONE output so no split/back-pressure can shorten a track.
 //   1 voice stem: loudness-normalised, delayed, padded/trimmed to exactly the video duration
-//   2 music stem: the original audio ducked by the voice stem (sidechain), padded/trimmed likewise
+//   2 music stem: the original audio ducked by an envelope around the voice's speech, padded/trimmed likewise
 //   3 delivery: voice + music summed (no normalisation), limiter, AAC; picture stream copied
-// Lookahead ducking: the sidechain is the voice stem advanced by LOOKAHEAD_MS PLUS the voice stem itself, so
-// the music is already down when a word starts (a compressor fed only the voice reacts after the onset) and
-// stays down until the word really ends (an advanced-only sidechain would release LOOKAHEAD_MS too early).
-export const LOOKAHEAD_MS = 300; // = the default voice delay, so the music is already ducked at the first word
+// Ducking by envelope: the music is lowered by DUCK_DB from LEAD_S before each spoken stretch until HOLD_S
+// after it, with RAMP_S linear ramps. Speech stretches come from the voice stem itself (silencedetect), so the
+// music is already down at the first syllable and stays down through quiet word endings; outside speech the
+// music is untouched. (A sidechain compressor reacted late at onsets and released early on quiet tails, which
+// verify rejected on real runs.)
+export const DUCK_DB = 10;
+export const LEAD_S = 0.3;
+export const HOLD_S = 0.5;
+export const RAMP_S = 0.15;
+export const SILENCE_DB = -45;
+export const MIN_SILENCE_S = 0.25;
 
-export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm }) {
+// Pure: speech stretches [start, end] = the parts of [0, duration] that silencedetect did not call silent.
+export function speechIntervals(log, duration) {
+  const starts = [...log.matchAll(/silence_start: (-?[\d.]+)/g)].map((m) => Math.max(0, Number(m[1])));
+  const ends = [...log.matchAll(/silence_end: ([\d.]+)/g)].map((m) => Number(m[1]));
+  const silent = starts.map((a, i) => [a, ends[i] ?? duration]);
+  const out = []; let t = 0;
+  for (const [a, b] of silent) { if (a > t + 1e-3) out.push([t, a]); t = Math.max(t, b); }
+  if (t < duration - 1e-3) out.push([t, duration]);
+  return out.map(([a, b]) => [Number(a.toFixed(3)), Number(b.toFixed(3))]);
+}
+
+// Pure: ffmpeg volume expression (eval=frame) for the duck envelope. No speech → unity gain.
+export function duckExpr(speech, { duckDb = DUCK_DB, lead = LEAD_S, hold = HOLD_S, ramp = RAMP_S } = {}) {
+  if (!speech.length) return '1';
+  const g = (10 ** (-duckDb / 20)).toFixed(4);
+  const f = (x) => x.toFixed(3);
+  // Every number is parenthesised so a negative start (speech near t=0) never yields "t--x".
+  const d = speech.map(([a, b]) => `clip((t-(${f(a - lead - ramp)}))/${f(ramp)},0,1)*clip(((${f(b + hold + ramp)})-t)/${f(ramp)},0,1)`);
+  const D = d.reduce((acc, x) => `max(${acc},${x})`);
+  return `1-(1-${g})*${D}`;
+}
+
+export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm, speech = [] }) {
   const d = duration.toFixed(3);
   // asetpts renumbers by sample count: loudnorm can emit timestamps that do not start at 0, and atrim
   // (which trims by timestamp) would then cut the tail.
@@ -35,9 +64,9 @@ export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm 
     `aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=${voiceLufs}:TP=-2:LRA=7,aresample=48000,adelay=${delayMs}|${delayMs},${full}`,
     '-c:a', 'pcm_s16le', vStem];
   const step2 = withBgm
-    ? [...base, '-i', video, '-i', vStem, '-filter_complex',
-      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo,asplit=2[va][vb];[va]atrim=start=${(LOOKAHEAD_MS / 1000).toFixed(3)},asetpts=N/SR/TB,${full}[vahead];[vb]${full}[vnow];[vahead][vnow]amix=inputs=2:duration=longest:normalize=0[sc];[m][sc]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=400:makeup=1,${full}[out]`,
-      '-map', '[out]', '-c:a', 'pcm_s16le', bStem]
+    ? [...base, '-i', video, '-af',
+      `aresample=48000,aformat=channel_layouts=stereo,${full},volume='${duckExpr(speech)}':eval=frame,${full}`,
+      '-c:a', 'pcm_s16le', bStem]
     : [...base, '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', d, '-c:a', 'pcm_s16le', bStem];
   const step3 = [...base, '-i', video, '-i', vStem, '-i', bStem, '-filter_complex',
     `[1:a][2:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89,${full}[mix]`,
@@ -60,10 +89,16 @@ export function dub({ video, voice, out, delay = 0.3, voiceLufs = -16 }) {
   const fit = fitCheck({ voiceSeconds: probeDuration(voice), delayMs: Math.round(delay * 1000), duration });
   if (!fit.ok) throw new Error(`${fit.reason}: narration needs ${fit.needed?.toFixed(3)} s, video has ${duration.toFixed(3)} s`);
   const withBgm = hasAudio(video);
-  for (const argv of plan({ video, voice, out, duration, delayMs: Math.round(delay * 1000), voiceLufs, withBgm })) {
-    execFileSync('ffmpeg', argv, { stdio: 'inherit' });
-  }
-  return { out, duration, withBgm };
+  const args = { video, voice, out, duration, delayMs: Math.round(delay * 1000), voiceLufs, withBgm };
+  const [step1] = plan(args);
+  execFileSync('ffmpeg', step1, { stdio: 'inherit' });
+  const det = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', `${out}.voice.wav`, '-af', `silencedetect=noise=${SILENCE_DB}dB:d=${MIN_SILENCE_S}`, '-f', 'null', '-'], { encoding: 'utf8' });
+  if (det.status !== 0) throw new Error('SPEECH_DETECTION_FAILED');
+  const speech = speechIntervals(det.stderr, duration);
+  if (!speech.length) throw new Error('NO_SPEECH_IN_VOICE_STEM');
+  const [, step2, step3] = plan({ ...args, speech });
+  for (const argv of [step2, step3]) execFileSync('ffmpeg', argv, { stdio: 'inherit' });
+  return { out, duration, withBgm, speech };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
