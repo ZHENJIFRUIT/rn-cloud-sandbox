@@ -110,3 +110,33 @@ export function record(ledger, comment, inbox, result, { stop, now, seat, sessio
   }
   return { ok: false, code: 2, reason: 'USAGE' };
 }
+
+// ---- NOVA test window (RN-INFRA-007 B). Fail closed: with no valid, currently open window nothing runs,
+// even when every STOP file is gone. A window names the only event ids that may run, per seat, and the
+// order they must complete in; it closes by itself, so a lost or failed session cannot leave work enabled.
+// WINDOW.json: { approvedBy, opens, closes, allow: { SEAT: [eventId] }, order: [eventId] }
+export const WINDOW_MAX_HOURS = 6;
+export function windowState(w, now) {
+  if (!w || typeof w !== 'object') return { open: false, code: 3, reason: 'NO_WINDOW' };
+  const o = Date.parse(w.opens); const c = Date.parse(w.closes); const t = Date.parse(now);
+  const ids = Object.values(w.allow ?? {}).flat();
+  if (!w.approvedBy || Number.isNaN(o) || Number.isNaN(c) || Number.isNaN(t) || c <= o || c - o > WINDOW_MAX_HOURS * 3600_000
+    || !ids.length || !ids.every((x) => /^D-\d{8}-\d{3}$/.test(x)) || !Array.isArray(w.order) || !ids.every((x) => w.order.includes(x))) {
+    return { open: false, code: 3, reason: 'BAD_WINDOW' };
+  }
+  if (t < o) return { open: false, code: 3, reason: 'WINDOW_NOT_OPEN' };
+  if (t >= c) return { open: false, code: 3, reason: 'WINDOW_CLOSED' };
+  return { open: true };
+}
+// d: an ok decide() result. Not listed → silent (8). Listed but an earlier event is not done → 7 (answered once).
+export function windowAllows(w, d, ledger) {
+  if (!(w.allow?.[d.seat] ?? []).includes(d.eventId)) return { ok: false, code: 8, reason: 'EVENT_NOT_IN_WINDOW', eventId: d.eventId };
+  const before = w.order.slice(0, w.order.indexOf(d.eventId));
+  const done = new Set((ledger.entries ?? []).filter((e) => e.result === 'done').map((e) => e.eventId));
+  if (!before.every((x) => done.has(x))) return { ok: false, code: 7, reason: 'OUT_OF_ORDER', eventId: d.eventId };
+  return d;
+}
+export function gatedDecide(ledger, comment, inbox, opts, w) {
+  const d = decide(ledger, comment, inbox, opts);
+  return d.ok ? windowAllows(w, d, ledger) : d;
+}

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 // Fictional fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, parseDispatch, record, ROUTES, MAX_AGE_MIN, DAILY_CAP } from '../dispatch/protocol.mjs';
+import { decide, parseDispatch, record, ROUTES, MAX_AGE_MIN, DAILY_CAP, windowState, gatedDecide } from '../dispatch/protocol.mjs';
 import { stopState, remoteStop } from '../dispatch/dispatch.mjs';
 import { fetchAsset } from '../media/fetch-asset.mjs';
 import { createHash } from 'node:crypto';
@@ -164,4 +164,48 @@ test('CODEX R2 P2: the real ffprobe call captures stderr (no URL can leak throug
   const src = readFileSync(new URL('../media/fetch-asset.mjs', import.meta.url), 'utf8');
   const line = src.split('\n').find((l) => l.startsWith('const realProbe'));
   assert.match(line, /stdio: \['ignore', 'pipe', 'pipe'\]/);
+});
+
+const WIN = { approvedBy: 'NOVA test', opens: '2026-01-01T01:00:00Z', closes: '2026-01-01T03:00:00Z',
+  allow: { CLAUDE: ['D-20260101-003'], MAYA: ['D-20260101-004'] }, order: ['D-20260101-003', 'D-20260101-004'] };
+const MINBOX = { number: 11, title: '[RN-INBOX] MAYA' };
+
+test('window: none, malformed, not yet open, closed and too long all fail closed as STOP (3)', () => {
+  assert.equal(windowState(null, NOW).reason, 'NO_WINDOW');
+  assert.equal(windowState({ ...WIN, approvedBy: '' }, NOW).reason, 'BAD_WINDOW');
+  assert.equal(windowState({ ...WIN, order: ['D-20260101-003'] }, NOW).reason, 'BAD_WINDOW');
+  assert.equal(windowState({ ...WIN, closes: '2026-01-01T08:00:01Z' }, NOW).reason, 'BAD_WINDOW');
+  assert.equal(windowState(WIN, '2026-01-01T00:59:59Z').reason, 'WINDOW_NOT_OPEN');
+  assert.equal(windowState(WIN, '2026-01-01T03:00:00Z').reason, 'WINDOW_CLOSED');
+  assert.equal(windowState(WIN, NOW).open, true);
+  for (const w of [null, { ...WIN, closes: WIN.opens }]) assert.equal(windowState(w, NOW).code, 3);
+});
+
+test('window: only listed event ids run; earlier A-phase ids are ignored silently', () => {
+  assert.equal(gatedDecide(empty, cmt(D('D-20260101-003')), INBOX, { stop: false, now: NOW, seat: 'CLAUDE' }, WIN).ok, true);
+  const old = gatedDecide(empty, cmt(D('D-20260101-001')), INBOX, { stop: false, now: NOW, seat: 'CLAUDE' }, WIN);
+  assert.deepEqual([old.code, old.reason], [8, 'EVENT_NOT_IN_WINDOW']);
+  const wrongSeat = gatedDecide(empty, cmt(D('D-20260101-004')), INBOX, { stop: false, now: NOW, seat: 'CLAUDE' }, WIN);
+  assert.equal(wrongSeat.ok, false);
+});
+
+test('window: MAYA event waits for the CLAUDE event to be done (serial)', () => {
+  const m = cmt(D('D-20260101-004', 'MAYA', 'copy-draft', 'RN-SH-0001'));
+  const o = { stop: false, now: NOW, seat: 'MAYA' };
+  assert.equal(gatedDecide(empty, m, MINBOX, o, WIN).reason, 'OUT_OF_ORDER');
+  const c = cmt(D('D-20260101-003'));
+  let l = record(empty, c, INBOX, 'claimed', { stop: false, now: NOW, seat: 'CLAUDE' }).ledger;
+  assert.equal(gatedDecide(l, m, MINBOX, o, WIN).reason, 'OUT_OF_ORDER');
+  l = record(l, c, INBOX, 'done', { stop: false, now: NOW, seat: 'CLAUDE' }).ledger;
+  assert.equal(gatedDecide(l, m, MINBOX, o, WIN).ok, true);
+});
+
+test('window: a stale replay of a listed id is still refused (age check runs first)', () => {
+  const late = '2026-01-01T02:31:00Z';
+  assert.equal(gatedDecide(empty, cmt(D('D-20260101-003')), INBOX, { stop: false, now: late, seat: 'CLAUDE' }, WIN).reason, 'STALE_REPLAY');
+});
+
+test('window: the committed WINDOW.json is absent (closed) unless NOVA opened one', () => {
+  const p = new URL('../dispatch/WINDOW.json', import.meta.url);
+  if (existsSync(p)) assert.equal(typeof JSON.parse(readFileSync(p, 'utf8')).approvedBy, 'string');
 });
