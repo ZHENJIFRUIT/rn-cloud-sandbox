@@ -144,3 +144,23 @@ test('ducking uses a lookahead sidechain (voice stem advanced) so music is down 
   assert.ok(LOOKAHEAD_MS > 0 && LOOKAHEAD_MS <= 300, 'lookahead no longer than the default voice delay');
   assert.match(fc, new RegExp(`\\[1:a\\]aformat=channel_layouts=stereo,atrim=start=${(LOOKAHEAD_MS / 1000).toFixed(3)},asetpts=N/SR/TB,asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042\\[sc\\]`));
 });
+
+import { execFileSync } from 'node:child_process';
+const py = (args) => { try { return { out: execFileSync('python3', ['media/tts_kokoro.py', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { err: `${e.stderr}` }; } };
+test('segmented script: parsed in order, malformed or unordered lines refused', () => {
+  assert.match(py(['--check', '@0.3 一\n@6 二\n@11.5 三\n@16 四']).out, /segments=4 starts=\[0\.3, 6\.0, 11\.5, 16\.0\]/);
+  assert.match(py(['--check', '整段文字一次念完']).out, /plain/);
+  assert.match(py(['--check', '@6 二\n@0.3 一']).err, /SEGMENT_STARTS_NOT_INCREASING/);
+  assert.match(py(['--check', '@0.3 一\n沒有時間的一行']).err, /BAD_SEGMENT_LINE/);
+});
+test('segment layout refuses a sentence that would run into the next subtitle', () => {
+  const code = 'import sys; sys.path.insert(0, "media"); from tts_kokoro import layout; print(layout([(0.3,"a"),(6.0,"b")], [3.4, 3.9]))';
+  assert.match(execFileSync('python3', ['-c', code], { encoding: 'utf8' }), /\(0\.3, 3\.7\)/);
+  const bad = 'import sys; sys.path.insert(0, "media"); from tts_kokoro import layout; layout([(0.3,"a"),(3.0,"b")], [3.4, 1])';
+  assert.throws(() => execFileSync('python3', ['-c', bad], { stdio: ['ignore', 'pipe', 'pipe'] }), /SEGMENT_OVERLAP/);
+});
+test('produce workflow: segmented scripts are dubbed with no extra delay', () => {
+  const wf = readFileSync(new URL('../media/produce.workflow.yml', import.meta.url), 'utf8');
+  assert.match(wf, /DELAY=0\.3; grep -q '\^@' "in\/\$\{SCRIPT#\*\/\}" && DELAY=0/);
+  assert.match(wf, /--delay "\$DELAY"/);
+});

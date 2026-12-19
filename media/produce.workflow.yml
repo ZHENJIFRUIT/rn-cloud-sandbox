@@ -62,7 +62,9 @@ jobs:
         run: |
           set -euo pipefail
           python media/tts_kokoro.py kokoro-multi-lang-v1_0 "$SID" out/voice.wav "$(cat "in/${SCRIPT#*/}")"
-          node media/dub.mjs --video "in/${SOURCE#*/}" --voice out/voice.wav --out "out/${TASK}_dubbed.mp4"
+          # A segmented script already places every sentence at its subtitle time, so no extra delay.
+          DELAY=0.3; grep -q '^@' "in/${SCRIPT#*/}" && DELAY=0
+          node media/dub.mjs --video "in/${SOURCE#*/}" --voice out/voice.wav --out "out/${TASK}_dubbed.mp4" --delay "$DELAY"
           set +e; node media/verify.mjs --source "in/${SOURCE#*/}" --out "out/${TASK}_dubbed.mp4" --expect-seconds "$EXPECT" > out/verify.json; rc=$?; set -e
           cat out/verify.json
           (cd out && sha256sum *.mp4 *.wav verify.json > SHA256SUMS && cat SHA256SUMS)
