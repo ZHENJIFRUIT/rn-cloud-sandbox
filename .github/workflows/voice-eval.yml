@@ -36,6 +36,7 @@ jobs:
           pip install --quiet --no-build-isolation openai-whisper==20231117
           grep -v '^openai-whisper' req.txt > req2.txt
           pip install --quiet -r req2.txt
+          pip install --quiet "ruamel.yaml<0.18"  # hyperpyyaml needs Loader.max_depth (removed in 0.18)
           df -h . | tail -1
       - name: Synthesize fictional zh-TW line
         if: steps.stop.outputs.stopped == '0'
