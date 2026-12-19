@@ -31,7 +31,7 @@ export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm 
     '-c:a', 'pcm_s16le', vStem];
   const step2 = withBgm
     ? [...base, '-i', video, '-i', vStem, '-filter_complex',
-      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo[sc];[m][sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=400:makeup=1,${full}[out]`,
+      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo[sc];[m][sc]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=400:makeup=1,${full}[out]`,
       '-map', '[out]', '-c:a', 'pcm_s16le', bStem]
     : [...base, '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', d, '-c:a', 'pcm_s16le', bStem];
   const step3 = [...base, '-i', video, '-i', vStem, '-i', bStem, '-filter_complex',
