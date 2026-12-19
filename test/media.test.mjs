@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterGraph } from '../media/dub.mjs';
-import { speechRegions, meanVolume } from '../media/verify.mjs';
+import { analyze, audioChecks, bestLag, rmsDb, SR } from '../media/verify.mjs';
 
 test('filter graph ducks the original music under the voice and keeps the full length', () => {
   const g = filterGraph({ duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
@@ -19,17 +19,46 @@ test('without original audio the graph still yields mix, voice and a silent musi
   for (const label of ['[mix]', '[voice]', '[bgm]']) assert.ok(g.includes(label), label);
 });
 
-test('speech regions are the gaps between silences, short blips dropped', () => {
-  const log = 'silence_start: 0\nsilence_end: 0.31 | silence_duration: 0.31\nsilence_start: 6.2\nsilence_end: 6.6\nsilence_start: 12.0\nsilence_end: 20 | x';
-  assert.deepEqual(speechRegions(log, 20), [[0.31, 6.2], [6.6, 12]]);
-  assert.deepEqual(speechRegions('', 3), [[0, 3]]);
-  assert.deepEqual(speechRegions('silence_start: 0\nsilence_end: 3', 3), []);
+// Synthetic PCM at SR: tone of a given dBFS level, optionally only within [t0, t1).
+const tone = (sec, db, hz, t0 = 0, t1 = sec) => {
+  const x = new Int16Array(Math.round(sec * SR)); const amp = 32768 * 10 ** (db / 20) * Math.SQRT2;
+  for (let i = Math.round(t0 * SR); i < Math.round(t1 * SR); i++) x[i] = Math.round(amp * Math.sin(2 * Math.PI * hz * i / SR));
+  return x;
+};
+const add = (...xs) => { const y = new Int16Array(xs[0].length); for (const x of xs) for (let i = 0; i < y.length; i++) y[i] += x[i]; return y; };
+const byName = (cs) => Object.fromEntries(cs.map((c) => [c.name, c.ok]));
+
+test('rmsDb of a sine is its level', () => {
+  assert.ok(Math.abs(rmsDb(tone(1, -20, 440)) + 20) < 0.2);
 });
 
-test('mean volume parsing, -inf means silent', () => {
-  assert.equal(meanVolume('[Parsed_volumedetect_0] mean_volume: -23.4 dB'), -23.4);
-  assert.equal(meanVolume('mean_volume: -inf dB'), -Infinity);
-  assert.equal(meanVolume('nothing'), -Infinity);
+test('good mix: voice 15 dB over audible music, delivered audio = stems', () => {
+  const v = tone(4, -20, 300, 0.5, 3.5); const b = tone(4, -35, 97);
+  assert.deepEqual(byName(audioChecks(analyze(add(v, b), v, b))), { delivered_audio_matches_stems: true, voice_present: true, voice_above_music: true, music_still_audible: true });
+});
+
+test('CODEX R1 P1: delivered audio replaced by music only fails even with honest-looking stems', () => {
+  const v = tone(4, -20, 300, 0.5, 3.5); const b = tone(4, -35, 97);
+  const r = byName(audioChecks(analyze(tone(4, -20, 97), v, b)));
+  assert.equal(r.delivered_audio_matches_stems, false);
+});
+
+test('CODEX R1 P2: music covering half a second of speech fails despite a good average', () => {
+  const v = tone(20, -20, 300); const b = add(tone(20, -35, 97, 0, 19.5), tone(20, -15, 97, 19.5, 20));
+  const r = audioChecks(analyze(add(v, b), v, b));
+  assert.equal(byName(r).voice_above_music, false);
+  assert.equal(r.find((c) => c.name === 'voice_above_music').detail.worst_window.t, 19.5);
+});
+
+test('music erased under the voice fails music_still_audible', () => {
+  const v = tone(4, -20, 300); const b = tone(4, -50, 97);
+  assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).music_still_audible, false);
+});
+
+test('bestLag finds an encoder delay', () => {
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5);
+  const ref = Int16Array.from({ length: 2 * SR }, () => Math.round(6000 * rnd())); const out = new Int16Array(ref.length + 400); out.set(ref, 357);
+  assert.equal(bestLag(out, ref), 357);
 });
 
 import { parseVideoTask, dispatchArgv } from '../media/video-task.mjs';

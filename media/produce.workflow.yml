@@ -57,13 +57,26 @@ jobs:
           pip install --quiet sherpa-onnx==1.12.* soundfile
           curl -sSL -o k.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2 && tar xjf k.tar.bz2
       - name: Voice, dub, verify
+        id: verify
+        shell: bash
         run: |
+          set -euo pipefail
           python media/tts_kokoro.py kokoro-multi-lang-v1_0 "$SID" out/voice.wav "$(cat "in/${SCRIPT#*/}")"
           node media/dub.mjs --video "in/${SOURCE#*/}" --voice out/voice.wav --out "out/${TASK}_dubbed.mp4"
-          node media/verify.mjs --source "in/${SOURCE#*/}" --out "out/${TASK}_dubbed.mp4" --expect-seconds "$EXPECT" | tee out/verify.json
+          set +e; node media/verify.mjs --source "in/${SOURCE#*/}" --out "out/${TASK}_dubbed.mp4" --expect-seconds "$EXPECT" > out/verify.json; rc=$?; set -e
+          cat out/verify.json
           (cd out && sha256sum *.mp4 *.wav verify.json > SHA256SUMS && cat SHA256SUMS)
-      - name: Publish private release
-        if: always()
+          exit $rc
+      # Only a verified output becomes a release; a failed one stays a short-lived private diagnostic artifact.
+      - name: Publish private release (verified only)
+        if: success()
         run: |
           TAG="${TASK}-output-r${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes "run $GITHUB_RUN_ID; inputs $SOURCE ($SOURCE_SHA), $SCRIPT ($SCRIPT_SHA), sid $SID" out/* 
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes "verified; run $GITHUB_RUN_ID; inputs $SOURCE ($SOURCE_SHA), $SCRIPT ($SCRIPT_SHA), sid $SID" out/*
+      - name: Keep failure diagnostics (not a deliverable)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-${{ inputs.task }}-r${{ github.run_number }}
+          path: out/
+          retention-days: 3

@@ -3,8 +3,11 @@
 // accent and naturalness still need a listener):
 //   1 duration within ±0.15 s of the source (and of --expect-seconds if given)
 //   2 picture kept: the output video stream's packets have the same MD5 as the source's
-//   3 voice above music: while the voice speaks, voice stem mean volume ≥ music stem + --min-gap dB,
-//     and music still audible: gap ≤ --max-gap dB (the original music must be kept, not erased)
+//   2b display metadata (size, SAR/DAR, rotation/display matrix, colour, frame rate) unchanged
+//   3 delivered audio = voice stem + music stem (residual ≥15 dB below the mix overall and ≥10 dB per
+//     0.5 s window), so the stems measured below are what the video really contains
+//   3b voice above music in 0.5 s speech windows: median gap ≥ --min-gap dB and every window ≥ 3 dB;
+//     music still audible: median gap ≤ --max-gap dB (the original music must be kept, not erased)
 //   4 no clipping: final mix true peak below -0.5 dBFS
 //   5 sha256 of the output, for handoff integrity
 //   node media/verify.mjs --source in.mp4 --out out.mp4 [--expect-seconds 20] [--min-gap 8] [--max-gap 20]
@@ -16,29 +19,65 @@ const ff = (args) => spawnSync('ffmpeg', ['-hide_banner', '-nostats', ...args], 
 const duration = (f) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], { encoding: 'utf8' }).trim());
 const videoMd5 = (f) => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-map', '0:v:0', '-c', 'copy', '-f', 'md5', '-'], { encoding: 'utf8' }).trim();
 
-// Speech regions of the voice stem: complement of silencedetect output, within [0, total].
-export function speechRegions(silenceLog, total) {
-  const starts = [...silenceLog.matchAll(/silence_start: (-?[\d.]+)/g)].map((m) => Math.max(0, Number(m[1])));
-  const ends = [...silenceLog.matchAll(/silence_end: ([\d.]+)/g)].map((m) => Number(m[1]));
-  const regions = [];
-  let cursor = 0;
-  for (let i = 0; i < starts.length; i++) {
-    if (starts[i] > cursor + 0.05) regions.push([cursor, starts[i]]);
-    cursor = ends[i] ?? total;
+// --- PCM helpers (pure, unit-tested): mono s16 at SR Hz ---
+export const SR = 16000;
+export function pcm(file, map) {
+  const buf = execFileSync('ffmpeg', ['-v', 'error', '-i', file, ...(map ? ['-map', map] : []), '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], { maxBuffer: 1 << 30 });
+  return new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
+}
+export function rmsDb(x, a = 0, b = x.length) {
+  let s = 0;
+  for (let i = a; i < b; i++) s += x[i] * x[i];
+  const r = Math.sqrt(s / Math.max(1, b - a)) / 32768;
+  return r > 0 ? 20 * Math.log10(r) : -Infinity;
+}
+// Best alignment of out against ref (lag in samples, out[i+lag] ~ ref[i]) within ±maxLag.
+export function bestLag(out, ref, maxLag = 800) {
+  const n = Math.min(out.length, ref.length);
+  const score = (lag, step) => { let c = 0; for (let i = Math.max(0, -lag); i < n - Math.max(0, lag); i += step) c += out[i + lag] * ref[i]; return c; };
+  let best = 0; let bs = -Infinity;
+  for (let lag = -maxLag; lag <= maxLag; lag++) { const c = score(lag, 16); if (c > bs) { bs = c; best = lag; } }
+  const coarse = best; bs = -Infinity;
+  for (let lag = coarse - 2; lag <= coarse + 2; lag++) { const c = score(lag, 1); if (c > bs) { bs = c; best = lag; } }
+  return best;
+}
+// Window analysis: per window, voice/music/mix/residual levels; residual = delivered − (voice + music).
+export function analyze(out, voice, bgm, { win = 0.5, lag = 0 } = {}) {
+  const n = Math.min(voice.length, bgm.length, out.length - Math.max(0, lag));
+  const ref = new Float64Array(n);
+  const res = new Float64Array(n);
+  for (let i = 0; i < n; i++) { ref[i] = voice[i] + bgm[i]; const o = out[i + lag] ?? 0; res[i] = o - ref[i]; }
+  const W = Math.round(win * SR);
+  const windows = [];
+  for (let a = 0; a + W <= n; a += W) {
+    windows.push({ t: Number((a / SR).toFixed(2)), voice: rmsDb(voice, a, a + W), music: rmsDb(bgm, a, a + W), mix: rmsDb(ref, a, a + W), residual: rmsDb(res, a, a + W) });
   }
-  if (cursor < total - 0.05) regions.push([cursor, total]);
-  return regions.filter(([a, b]) => b - a >= 0.2);
+  return { windows, mix_db: rmsDb(ref), residual_db: rmsDb(res) };
+}
+const median = (xs) => { const s = [...xs].sort((p, q) => p - q); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+
+// Thresholds are named so the report states exactly what was required.
+export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, speechDb = -35, residualGap = 15, windowResidualGap = 10 } = {}) {
+  const speech = a.windows.filter((w) => w.voice > speechDb);
+  const gaps = speech.map((w) => w.voice - w.music);
+  const worst = speech.reduce((m, w) => (m && m.voice - m.music <= w.voice - w.music ? m : w), null);
+  const badRes = a.windows.filter((w) => w.mix > -50 && w.mix - w.residual < windowResidualGap);
+  const r = (x) => Number(x.toFixed(1));
+  return [
+    { name: 'delivered_audio_matches_stems', ok: a.mix_db - a.residual_db >= residualGap && badRes.length === 0,
+      detail: { mix_db: r(a.mix_db), residual_db: r(a.residual_db), min_gap_db: residualGap, windows_failing: badRes.map((w) => w.t).slice(0, 20) } },
+    { name: 'voice_present', ok: speech.length * 0.5 >= 1, detail: { speech_seconds: speech.length * 0.5, speech_threshold_db: speechDb } },
+    { name: 'voice_above_music', ok: speech.length > 0 && median(gaps) >= minGap && gaps.every((g) => g >= minWindowGap),
+      detail: { median_gap_db: speech.length ? r(median(gaps)) : null, worst_window: worst && { t: worst.t, voice_db: r(worst.voice), music_db: r(worst.music) }, min_median_gap_db: minGap, min_window_gap_db: minWindowGap } },
+    { name: 'music_still_audible', ok: speech.length > 0 && median(gaps) <= maxGap && speech.some((w) => w.music > -60),
+      detail: { median_gap_db: speech.length ? r(median(gaps)) : null, max_median_gap_db: maxGap } },
+  ];
 }
 
-export function meanVolume(log) {
-  const m = /mean_volume: (-?[\d.]+|-inf) dB/.exec(log);
-  return !m || m[1] === '-inf' ? -Infinity : Number(m[1]);
-}
-
-function regionVolume(file, regions) {
-  // Concatenate the speech regions with aselect, then volumedetect.
-  const expr = regions.map(([a, b]) => `between(t,${a.toFixed(3)},${b.toFixed(3)})`).join('+');
-  return meanVolume(ff(['-i', file, '-af', `aselect='${expr}',volumedetect`, '-f', 'null', '-']));
+const DISPLAY = 'stream=codec_name,profile,width,height,pix_fmt,sample_aspect_ratio,display_aspect_ratio,color_range,color_space,color_transfer,color_primaries,r_frame_rate:stream_side_data=rotation,displaymatrix:stream_tags=rotate';
+export function displayMeta(file) {
+  const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', DISPLAY, '-of', 'json', file], { encoding: 'utf8' }));
+  return j.streams?.[0] ?? null;
 }
 
 export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) {
@@ -51,14 +90,17 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) 
   const ms = videoMd5(source);
   const mo = videoMd5(out);
   add('picture_kept_bit_exact', ms === mo, { source: ms, output: mo });
-  const total = duration(`${out}.voice.wav`);
-  const regions = speechRegions(ff(['-i', `${out}.voice.wav`, '-af', 'silencedetect=n=-45dB:d=0.25', '-f', 'null', '-']), total);
-  const voice = regions.length ? regionVolume(`${out}.voice.wav`, regions) : -Infinity;
-  const bgm = regions.length ? regionVolume(`${out}.bgm.wav`, regions) : -Infinity;
-  add('voice_present', regions.length > 0 && voice > -40, { regions, voice_mean_db: voice });
-  const gap = Number((voice - bgm).toFixed(1));
-  add('voice_above_music', voice - bgm >= minGap, { voice_mean_db: voice, music_mean_db: bgm, gap_db: gap, min_gap_db: minGap });
-  add('music_still_audible', bgm > -Infinity && voice - bgm <= maxGap, { music_mean_db: bgm, gap_db: gap, max_gap_db: maxGap });
+  const dmS = displayMeta(source);
+  const dmO = displayMeta(out);
+  add('display_metadata_kept', JSON.stringify(dmS) === JSON.stringify(dmO), { source: dmS, output: dmO });
+  const o = pcm(out, '0:a:0');
+  const v = pcm(`${out}.voice.wav`);
+  const b = pcm(`${out}.bgm.wav`);
+  const ref = new Int16Array(Math.min(v.length, b.length));
+  for (let i = 0; i < ref.length; i++) ref[i] = Math.max(-32768, Math.min(32767, v[i] + b[i]));
+  const lag = bestLag(o, ref);
+  const a = analyze(o, v, b, { lag });
+  for (const c of audioChecks(a, { minGap, maxGap })) add(c.name, c.ok, { ...c.detail, ...(c.name === 'delivered_audio_matches_stems' ? { lag_samples: lag } : {}) });
   const peak = /Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(ff(['-i', out, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-']).split('Summary:').pop() ?? '');
   const tp = peak ? Number(peak[1]) : NaN;
   add('no_clipping', tp < -0.5, { true_peak_dbfs: tp });
