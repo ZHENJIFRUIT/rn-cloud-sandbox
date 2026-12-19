@@ -1,0 +1,7 @@
+{
+  "_note": "Prepared only, NOT created. NOVA decides enablement. Filter fields available to Claude routines are issue.* only (no comment body/author), so routing relies on per-seat inbox titles and the in-run guard.",
+  "claude_inbox": { "hook_type": "app", "source": "github", "scope_id": "github.com/ZHENJIFRUIT/rn-cloud-sandbox", "events": ["issue_comment.created"],
+    "filter": { "clauses": [ { "field": "issue.title", "op": "FILTER_OP_EQ", "values": ["[RN-INBOX] CLAUDE"] }, { "field": "issue.author", "op": "FILTER_OP_EQ", "values": ["ZHENJIFRUIT"] } ] } },
+  "maya_inbox": { "hook_type": "app", "source": "github", "scope_id": "github.com/ZHENJIFRUIT/rn-cloud-sandbox", "events": ["issue_comment.created"],
+    "filter": { "clauses": [ { "field": "issue.title", "op": "FILTER_OP_EQ", "values": ["[RN-INBOX] MAYA"] }, { "field": "issue.author", "op": "FILTER_OP_EQ", "values": ["ZHENJIFRUIT"] } ] } }
+}
