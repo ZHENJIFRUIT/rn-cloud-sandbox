@@ -1,0 +1,53 @@
+# RN-INFRA-005 BreezyVoice (Apache-2.0) CPU evaluation: FICTIONAL text only, public repo, no secrets,
+# read-only token, 45-minute cap, rn-pilot/voice-** only. Stop: create voice/STOP on the branch.
+# The bundled example.wav speaker has no stated consent for commercial cloning: evaluation only.
+name: voice eval
+on:
+  push:
+    branches: ['rn-pilot/voice-**']
+permissions:
+  contents: read
+concurrency:
+  group: voice-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  breezyvoice:
+    if: ${{ github.repository == 'ZHENJIFRUIT/rn-cloud-sandbox' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: { persist-credentials: false }
+      - name: Stop switch
+        id: stop
+        run: if [ -e voice/STOP ]; then echo "stopped=1" >> "$GITHUB_OUTPUT"; else echo "stopped=0" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-python@v5
+        if: steps.stop.outputs.stopped == '0'
+        with: { python-version: '3.10' }
+      - name: Install (CPU only)
+        if: steps.stop.outputs.stopped == '0'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg sox libsox-dev
+          git clone -q https://github.com/mtkresearch/BreezyVoice.git bv && git -C bv checkout -q d592c9d3e8927a0f53f68616387060dcd32a05ea
+          pip install --quiet torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E '^(--extra-index-url|deepspeed|onnxruntime-gpu|gradio|fastapi|tensorboard|torch==|torchaudio==)' bv/requirements.txt > req.txt
+          echo "onnxruntime==1.16.0" >> req.txt
+          pip install --quiet -r req.txt
+          df -h . | tail -1
+      - name: Synthesize fictional zh-TW line
+        if: steps.stop.outputs.stopped == '0'
+        working-directory: bv
+        run: |
+          mkdir -p ../voice-out
+          start=$(date +%s)
+          python single_inference.py \
+            --content_to_synthesize "這是 RN 夢工廠的台灣華語配音測試，內容純屬虛構，用來評估語音自然度與口音。" \
+            --speaker_prompt_text_transcription "在密碼學中，加密是將明文資訊改變為難以讀取的密文內容，使之不可讀的方法。只有擁有解密方法的對象,經由解密過程才能將密文還原為正常可讀的內容。" \
+            --speaker_prompt_audio_path "./data/example.wav" \
+            --output_path ../voice-out/breezy_fictional.wav
+          echo "synthesis_seconds=$(( $(date +%s) - start ))" | tee ../voice-out/timing.txt
+          ffprobe -v error -show_entries format=duration -of csv=p=0 ../voice-out/breezy_fictional.wav | tee -a ../voice-out/timing.txt
+          sha256sum ../voice-out/*.wav | tee ../voice-out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: steps.stop.outputs.stopped == '0' && always()
+        with: { name: breezyvoice-fictional, path: voice-out/, retention-days: 7 }
