@@ -1,0 +1,1 @@
+Dispatch STOP (RN-INFRA-006): while this file exists every seat routine on rn-pilot/dispatch-001 exits before reading any comment. The guard also requires the canonical intake/STOP on rn-pilot/intake-001 to be absent (read over REST, fail closed). Removal is NOVA's decision.

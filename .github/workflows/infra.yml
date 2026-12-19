@@ -3,7 +3,7 @@
 name: infra tests
 on:
   push:
-    branches: ['rn-pilot/infra-**', 'rn-pilot/intake-**']
+    branches: ['rn-pilot/infra-**', 'rn-pilot/intake-**', 'rn-pilot/dispatch-**']
 permissions:
   contents: read
   issues: read
@@ -31,7 +31,7 @@ jobs:
         if: steps.stop.outputs.stopped == '0'
         run: |
           echo "sha=$GITHUB_SHA"; node --version
-          node --test test/rnstatus.test.mjs test/intake.test.mjs
+          node --test test/*.test.mjs
       - name: Real status from GitHub (read-only job token)
         if: steps.stop.outputs.stopped == '0'
         env:
