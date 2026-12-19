@@ -1,22 +1,26 @@
 // Pure-function tests for the media pipeline (ffmpeg runs only in the media probe workflow).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterGraph } from '../media/dub.mjs';
+import { plan } from '../media/dub.mjs';
 import { analyze, audioChecks, bestLag, coverage, rmsDb, SR } from '../media/verify.mjs';
 
-test('filter graph ducks the original music under the voice and keeps the full length', () => {
-  const g = filterGraph({ duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
-  assert.match(g, /\[bgm_in\]\[v_sc\]sidechaincompress=/);
-  assert.match(g, /loudnorm=I=-16:.*aresample=48000,adelay=300\|300/);
-  assert.match(g, /atrim=0:20\.042/);
-  assert.match(g, /amix=inputs=2:duration=first:normalize=0,alimiter/);
-  for (const label of ['[mix]', '[voice]', '[bgm]']) assert.ok(g.includes(label), label);
+const P = { video: 'v.mp4', voice: 'vo.wav', out: 'o.mp4', duration: 20.042, delayMs: 300, voiceLufs: -16 };
+
+test('plan: three single-output steps, each padded to the full duration', () => {
+  const steps = plan({ ...P, withBgm: true });
+  assert.equal(steps.length, 3);
+  assert.deepEqual(steps.map((s) => s.at(-1)), ['o.mp4.voice.wav', 'o.mp4.bgm.wav', 'o.mp4']);
+  for (const s of steps) assert.ok(s.join(' ').includes('apad=whole_dur=20.042,atrim=0:20.042'));
+  assert.match(steps[0].join(' '), /loudnorm=I=-16:.*aresample=48000,adelay=300\|300/);
+  assert.match(steps[1].join(' '), /\[m\]\[sc\]sidechaincompress=/);
+  assert.match(steps[2].join(' '), /amix=inputs=2:duration=longest:normalize=0,alimiter/);
+  assert.deepEqual(steps[2].slice(steps[2].indexOf('-map'), steps[2].indexOf('-map') + 6), ['-map', '0:v:0', '-map', '[mix]', '-c:v', 'copy']);
 });
 
-test('without original audio the graph still yields mix, voice and a silent music stem', () => {
-  const g = filterGraph({ duration: 5, delayMs: 0, voiceLufs: -16, withBgm: false });
-  assert.doesNotMatch(g, /sidechaincompress/);
-  for (const label of ['[mix]', '[voice]', '[bgm]']) assert.ok(g.includes(label), label);
+test('plan without original audio makes a silent music stem of the full length', () => {
+  const steps = plan({ ...P, withBgm: false });
+  assert.doesNotMatch(steps[1].join(' '), /sidechaincompress/);
+  assert.ok(steps[1].includes('20.042'));
 });
 
 // Synthetic PCM at SR: tone of a given dBFS level, optionally only within [t0, t1).
@@ -78,11 +82,6 @@ test('CODEX R3 P2: the final partial window is checked too', () => {
   assert.equal(byName(r).delivered_audio_matches_stems, false);
   assert.deepEqual(r[0].detail.windows_failing, [20]);
   assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).delivered_audio_matches_stems, true);
-});
-
-test('every output chain is padded to the full duration', () => {
-  const g = filterGraph({ duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
-  assert.equal((g.match(/apad=whole_dur=20\.042,atrim=0:20\.042/g) || []).length, 3);
 });
 
 test('bestLag finds an encoder delay', () => {

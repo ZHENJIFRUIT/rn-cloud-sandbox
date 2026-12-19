@@ -14,25 +14,36 @@ export function hasAudio(file) {
   return execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim() !== '';
 }
 
-// Pure: builds the filter graph, so it can be unit-tested without ffmpeg.
-export function filterGraph({ duration, delayMs, voiceLufs, withBgm }) {
+// Pure: the three ffmpeg invocations, each with ONE output so no split/back-pressure can shorten a track.
+//   1 voice stem: loudness-normalised, delayed, padded/trimmed to exactly the video duration
+//   2 music stem: the original audio ducked by the voice stem (sidechain), padded/trimmed likewise
+//   3 delivery: voice + music summed (no normalisation), limiter, AAC; picture stream copied
+export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm }) {
   const d = duration.toFixed(3);
-  const voice = `[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=${voiceLufs}:TP=-2:LRA=7,aresample=48000,adelay=${delayMs}|${delayMs},apad,atrim=0:${d},asplit=3[v_mix][v_sc][v_out]`;
   const full = `apad=whole_dur=${d},atrim=0:${d}`;
-  if (!withBgm) return `${voice};[v_mix]${full}[mix];[v_sc]anullsink;[v_out]${full}[voice];anullsrc=r=48000:cl=stereo,atrim=0:${d}[bgm]`;
-  const bgm = `[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${d}[bgm_in];[bgm_in][v_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=400:makeup=1[bgm_d];[bgm_d]${full},asplit=2[bgm_mix][bgm]`;
-  return `${voice};${bgm};[v_mix][bgm_mix]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89,${full}[mix];[v_out]${full}[voice]`;
+  const base = ['-hide_banner', '-loglevel', 'error', '-y'];
+  const vStem = `${out}.voice.wav`;
+  const bStem = `${out}.bgm.wav`;
+  const step1 = [...base, '-i', voice, '-af',
+    `aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=${voiceLufs}:TP=-2:LRA=7,aresample=48000,adelay=${delayMs}|${delayMs},${full}`,
+    '-c:a', 'pcm_s16le', vStem];
+  const step2 = withBgm
+    ? [...base, '-i', video, '-i', vStem, '-filter_complex',
+      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo[sc];[m][sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=400:makeup=1,${full}[out]`,
+      '-map', '[out]', '-c:a', 'pcm_s16le', bStem]
+    : [...base, '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', d, '-c:a', 'pcm_s16le', bStem];
+  const step3 = [...base, '-i', video, '-i', vStem, '-i', bStem, '-filter_complex',
+    `[1:a][2:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89,${full}[mix]`,
+    '-map', '0:v:0', '-map', '[mix]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', d, '-movflags', '+faststart', out];
+  return [step1, step2, step3];
 }
 
 export function dub({ video, voice, out, delay = 0.3, voiceLufs = -16 }) {
   const duration = probeDuration(video);
   const withBgm = hasAudio(video);
-  const graph = filterGraph({ duration, delayMs: Math.round(delay * 1000), voiceLufs, withBgm });
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', video, '-i', voice,
-    '-filter_complex', graph,
-    '-map', '0:v:0', '-map', '[mix]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', duration.toFixed(3), '-movflags', '+faststart', out,
-    '-map', '[voice]', '-t', duration.toFixed(3), `${out}.voice.wav`,
-    '-map', '[bgm]', '-t', duration.toFixed(3), `${out}.bgm.wav`], { stdio: 'inherit' });
+  for (const argv of plan({ video, voice, out, duration, delayMs: Math.round(delay * 1000), voiceLufs, withBgm })) {
+    execFileSync('ffmpeg', argv, { stdio: 'inherit' });
+  }
   return { out, duration, withBgm };
 }
 
