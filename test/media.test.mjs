@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Pure-function tests for the media pipeline (ffmpeg runs only in the media probe workflow).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -123,4 +124,15 @@ test('dispatch argv is built without a shell and pins the private produce workfl
   assert.deepEqual(argv.slice(0, 5), ['workflow', 'run', 'produce.yml', '-R', 'ZHENJIFRUIT/rn-assets-private']);
   assert.ok(argv.includes('task=RN-SH-0001'));
   assert.throws(() => dispatchArgv('RN-SH-0001; x', parseVideoTask(good).fields));
+});
+
+import { fitCheck } from '../media/dub.mjs';
+test('CODEX PR#9 P2: narration that cannot fit is refused before any trimming', () => {
+  assert.equal(fitCheck({ voiceSeconds: 20, delayMs: 300, duration: 20.042 }).reason, 'VOICE_TOO_LONG');
+  assert.equal(fitCheck({ voiceSeconds: 19.6, delayMs: 300, duration: 20.042 }).reason, 'VOICE_TOO_LONG');
+  assert.equal(fitCheck({ voiceSeconds: 14.79, delayMs: 300, duration: 20.042 }).ok, true);
+  assert.equal(fitCheck({ voiceSeconds: NaN, delayMs: 300, duration: 20 }).reason, 'DURATION_UNREADABLE');
+  const src = readFileSync(new URL('../media/dub.mjs', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('export function dub('));
+  assert.ok(body.indexOf('fitCheck(') < body.indexOf("execFileSync('ffmpeg'"), 'fit is checked before ffmpeg runs');
 });

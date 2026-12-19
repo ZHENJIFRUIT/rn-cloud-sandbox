@@ -40,8 +40,20 @@ export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm 
   return [step1, step2, step3];
 }
 
+// Pure: the whole narration (plus its delay and a short tail) must fit inside the video. The plan pads/trims
+// every stem to the video length, so an overlong voice would otherwise be cut silently, and verify.mjs, which
+// compares the delivery with the already-trimmed stem, could not notice. Refuse before anything is written.
+export const TAIL_S = 0.2;
+export function fitCheck({ voiceSeconds, delayMs, duration, tail = TAIL_S }) {
+  if (![voiceSeconds, delayMs, duration].every(Number.isFinite) || voiceSeconds <= 0 || duration <= 0) return { ok: false, reason: 'DURATION_UNREADABLE' };
+  const needed = delayMs / 1000 + voiceSeconds + tail;
+  return needed <= duration ? { ok: true, needed, spare: duration - needed } : { ok: false, reason: 'VOICE_TOO_LONG', needed, duration };
+}
+
 export function dub({ video, voice, out, delay = 0.3, voiceLufs = -16 }) {
   const duration = probeDuration(video);
+  const fit = fitCheck({ voiceSeconds: probeDuration(voice), delayMs: Math.round(delay * 1000), duration });
+  if (!fit.ok) throw new Error(`${fit.reason}: narration needs ${fit.needed?.toFixed(3)} s, video has ${duration.toFixed(3)} s`);
   const withBgm = hasAudio(video);
   for (const argv of plan({ video, voice, out, duration, delayMs: Math.round(delay * 1000), voiceLufs, withBgm })) {
     execFileSync('ffmpeg', argv, { stdio: 'inherit' });
