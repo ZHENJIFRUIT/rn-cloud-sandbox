@@ -20,7 +20,9 @@ export function hasAudio(file) {
 //   3 delivery: voice + music summed (no normalisation), limiter, AAC; picture stream copied
 export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm }) {
   const d = duration.toFixed(3);
-  const full = `apad=whole_dur=${d},atrim=0:${d}`;
+  // asetpts renumbers by sample count: loudnorm can emit timestamps that do not start at 0, and atrim
+  // (which trims by timestamp) would then cut the tail.
+  const full = `asetpts=N/SR/TB,apad=whole_dur=${d},atrim=0:${d}`;
   const base = ['-hide_banner', '-loglevel', 'error', '-y'];
   const vStem = `${out}.voice.wav`;
   const bStem = `${out}.bgm.wav`;

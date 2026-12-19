@@ -10,7 +10,7 @@ test('plan: three single-output steps, each padded to the full duration', () => 
   const steps = plan({ ...P, withBgm: true });
   assert.equal(steps.length, 3);
   assert.deepEqual(steps.map((s) => s.at(-1)), ['o.mp4.voice.wav', 'o.mp4.bgm.wav', 'o.mp4']);
-  for (const s of steps) assert.ok(s.join(' ').includes('apad=whole_dur=20.042,atrim=0:20.042'));
+  for (const s of steps) assert.ok(s.join(' ').includes('asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042'));
   assert.match(steps[0].join(' '), /loudnorm=I=-16:.*aresample=48000,adelay=300\|300/);
   assert.match(steps[1].join(' '), /\[m\]\[sc\]sidechaincompress=/);
   assert.match(steps[2].join(' '), /amix=inputs=2:duration=longest:normalize=0,alimiter/);
