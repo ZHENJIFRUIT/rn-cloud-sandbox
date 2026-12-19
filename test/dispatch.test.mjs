@@ -98,6 +98,7 @@ test('routing table states real reachability honestly', () => {
 test('STOP check fails closed: local file, canonical present, unreadable, unknown', () => {
   const none = () => false;
   assert.equal(stopState({ exists: (p) => p.endsWith('intake/STOP'), remote: () => 'absent' }).stop, true);
+  assert.equal(stopState({ exists: (p) => p.endsWith('pilot/STOP'), remote: () => 'absent' }).stop, true);
   assert.equal(stopState({ exists: none, remote: () => 'present' }).stop, true);
   assert.equal(stopState({ exists: none, remote: () => { throw new Error('net'); } }).stop, true);
   assert.equal(stopState({ exists: none, remote: () => 'weird' }).stop, true);
@@ -142,4 +143,18 @@ test('fetch-asset refuses bad ref, bad hash, wrong size, missing asset, denied r
   const r = fetchAsset({ ref: 'T-1/a.mp4', sha256: H, out, duration: 20, gh: fakeGh(), probe: () => 19.5 });
   assert.equal(r.reason, 'DURATION_MISMATCH');
   assert.equal(existsSync(join(out, 'a.mp4')), false);
+});
+
+test('CODEX R1 P2: any edit, even within a second, is refused', () => {
+  assert.equal(run(empty, cmt(D(), { updated_at: '2026-01-01T02:00:01Z' })).reason, 'EDITED_COMMENT');
+});
+
+test('CODEX R1 P2: a capped dispatch is recorded as blocked once and then is a duplicate', () => {
+  let ledger = empty;
+  for (let i = 1; i <= DAILY_CAP.CLAUDE; i++) ledger = record(ledger, cmt(D(`D-20260101-0${10 + i}`, 'CLAUDE', 'ack-smoke', `RN-TST-0${10 + i}`)), INBOX, 'claimed', { stop: false, now: NOW, seat: 'CLAUDE' }).ledger;
+  const c = cmt(D('D-20260101-099', 'CLAUDE', 'ack-smoke', 'RN-TST-099'));
+  const b = record(ledger, c, INBOX, 'blocked', { stop: false, now: NOW, seat: 'CLAUDE' });
+  assert.ok(b.ok);
+  assert.equal(run(b.ledger, c).reason, 'DUPLICATE');
+  assert.equal(record(empty, cmt(D()), INBOX, 'blocked', { stop: false, now: NOW, seat: 'CLAUDE' }).reason, 'NOT_CAPPED');
 });

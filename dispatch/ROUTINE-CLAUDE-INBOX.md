@@ -18,7 +18,7 @@ After 3 failures post on issue #2: "<eventId or comment id> | CLAUDE | BLOCKED |
 STEPS:
 1. git fetch origin rn-pilot/dispatch-001 && git checkout -B rn-pilot/dispatch-001 FETCH_HEAD
    git config user.name ZHENJIFRUIT; git config user.email 310500533+ZHENJIFRUIT@users.noreply.github.com
-2. If dispatch/STOP or intake/STOP exists: stop now. Post nothing, record nothing.
+2. If dispatch/STOP, intake/STOP or pilot/STOP exists: stop now. Post nothing, record nothing.
 3. Find the comment id C: the comment named by the event that started you (a comment id, or an
    "#issuecomment-<id>" URL), if you can see it; otherwise run node dispatch/dispatch.mjs find --seat CLAUDE
    and use its commentId (exit code not 0 → stop, post nothing).
@@ -27,7 +27,8 @@ STEPS:
    - 7 (invalid) → node dispatch/dispatch.mjs record --seat CLAUDE --comment-id C --result rejected --note "<reason>";
      if that exits 0: commit "dispatch: reject <C>", PUBLISH, then post on issue #2 one line
      "<eventId or C> | CLAUDE | NACK | <reason>". Stop.
-   - 4 or 5 (cap) → post on issue #2 one line "<eventId> | CLAUDE | BLOCKED | <reason>". Stop.
+   - 4 or 5 (cap) → node dispatch/dispatch.mjs record --seat CLAUDE --comment-id C --result blocked ; only if that
+     exits 0: commit "dispatch: blocked <C>", PUBLISH, then post on issue #2 one line "<eventId> | CLAUDE | BLOCKED | <reason>". Stop.
    - 0 → go on with its eventId, taskId and kind.
 5. CLAIM: node dispatch/dispatch.mjs record --seat CLAUDE --comment-id C --result claimed --session "${CLAUDE_CODE_REMOTE_SESSION_ID:-unknown}"
    (non-zero → stop, post nothing). Commit "dispatch: claim <eventId>"; PUBLISH (on retry redo from step 4).
@@ -39,6 +40,8 @@ STEPS:
 7. RUN (kind ack-smoke only, harmless): node --test test/*.test.mjs . Write dispatch/results/<eventId>.md with the
    comment id, CLAIM_SHA, UTC time and the test summary (tests/pass/fail). Then
    node dispatch/dispatch.mjs record --seat CLAUDE --comment-id C --result done --note "<pass>/<tests>" .
+   Its exit code must be 0: exit 3 (STOP raised meanwhile) → stop now, publish nothing, post nothing; any other
+   non-zero → post "<eventId> | CLAUDE | BLOCKED | DONE_REFUSED_<code>" on issue #2 and stop. Only on 0:
    Commit "dispatch: result <eventId>"; PUBLISH (on retry keep the claim, never rerun the task; rewrite the
    result file and redo the record command). RESULT_SHA = HEAD after the successful push; confirm with
    git ls-remote origin rn-pilot/dispatch-001 .

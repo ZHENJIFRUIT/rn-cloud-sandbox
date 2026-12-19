@@ -2,10 +2,10 @@
 // RN-INFRA-006 dispatch guard CLI for a seat's cloud routine (REST only; GraphQL is blocked there).
 //   find   --seat SEAT                                   → id of the oldest unprocessed dispatch comment
 //   check  --seat SEAT --comment-id N                    → exit 0 only if it may run
-//   record --seat SEAT --comment-id N --result claimed|done|rejected [--session S] [--note T]
+//   record --seat SEAT --comment-id N --result claimed|done|rejected|blocked [--session S] [--note T]
 // Exit: 0 ok, 2 usage/fetch, 3 STOP, 4 daily cap, 5 attempt cap, 6 duplicate/stale, 7 invalid (answer once),
 // 8 not for this runner / own output (ignore silently).
-// STOP is checked twice and fails closed: the local tree (dispatch/STOP, intake/STOP) AND the canonical
+// STOP is checked twice and fails closed: the local tree (dispatch/STOP, intake/STOP, pilot/STOP) AND the canonical
 // switch intake/STOP on branch rn-pilot/intake-001, read over REST. If that read fails, it is STOP.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,7 +21,8 @@ const ghJson = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding
 
 // exists(path) → boolean; remote(path) → 'present' | 'absent' (throws on any other failure)
 export function stopState({ exists = existsSync, remote } = {}) {
-  if (exists(join(ROOT, 'dispatch', 'STOP')) || exists(join(ROOT, 'intake', 'STOP'))) return { stop: true, why: 'local STOP file' };
+  // pilot/STOP is the repository-wide switch (README: automation stops whenever it exists on the branch).
+  if (['dispatch/STOP', 'intake/STOP', 'pilot/STOP'].some((f) => exists(join(ROOT, f)))) return { stop: true, why: 'local STOP file' };
   try {
     const r = remote(`repos/${REPO}/contents/intake/STOP?ref=rn-pilot/intake-001`);
     if (r === 'present') return { stop: true, why: 'canonical intake/STOP present' };
@@ -64,7 +65,9 @@ function main(argv) {
     const since = new Date(Date.parse(now) - MAX_AGE_MIN * 60_000).toISOString();
     const comments = JSON.parse(execFileSync('gh', ['api', '--paginate', `repos/${REPO}/issues/${inbox[0].number}/comments?since=${since}&per_page=100`], { encoding: 'utf8' }).replace(/\]\s*\[/g, ','));
     const seen = new Set((ledger.entries ?? []).map((e) => e.commentId));
-    const next = comments.filter((c) => !seen.has(c.id)).find((c) => decide(ledger, c, inbox[0], { stop: false, now, seat }).code !== 8);
+    // Skip what needs no answer: own output / not for us (8) and duplicates or stale replays (6), so a replay
+    // cannot block later valid dispatches. Invalid (7) and capped (4/5) are returned once, then recorded.
+    const next = comments.filter((c) => !seen.has(c.id)).find((c) => ![6, 8].includes(decide(ledger, c, inbox[0], { stop: false, now, seat }).code));
     out(next ? { ok: true, code: 0, commentId: next.id } : { ok: false, code: 8, reason: 'NOTHING_TO_DO' });
   }
   const id = Number(arg('--comment-id'));
