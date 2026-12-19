@@ -37,6 +37,10 @@ jobs:
           grep -v '^openai-whisper' req.txt > req2.txt
           pip install --quiet -r req2.txt
           pip install --quiet "ruamel.yaml<0.18"  # hyperpyyaml needs Loader.max_depth (removed in 0.18)
+          # g2pw creates its ONNX session without providers (required since ORT 1.9 when several are built in)
+          G2PW=$(python -c "import g2pw, os; print(os.path.join(os.path.dirname(g2pw.__file__), 'api.py'))")
+          sed -i "s/InferenceSession(onnx_path, sess_options=sess_options)/InferenceSession(onnx_path, sess_options=sess_options, providers=['CPUExecutionProvider'])/" "$G2PW"
+          grep -c "CPUExecutionProvider" "$G2PW"
           df -h . | tail -1
       - name: Synthesize fictional zh-TW line
         if: steps.stop.outputs.stopped == '0'
