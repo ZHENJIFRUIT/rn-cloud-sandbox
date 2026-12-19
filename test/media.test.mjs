@@ -90,6 +90,13 @@ test('CODEX R3 P2: the final partial window is checked too', () => {
   assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).delivered_audio_matches_stems, true);
 });
 
+test('CODEX R4 P2: no source audio → retention not applicable, voice-only dub can pass', () => {
+  const v = tone(4, -20, 300, 0.5, 3.5); const b = new Int16Array(v.length);
+  const r = audioChecks(analyze(v, v, b));
+  assert.deepEqual(byName(r), { delivered_audio_matches_stems: true, voice_present: true, voice_above_music: true, music_still_audible: true });
+  assert.equal(r.find((c) => c.name === 'music_still_audible').detail.applicable, false);
+});
+
 test('bestLag finds an encoder delay', () => {
   let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5);
   const ref = Int16Array.from({ length: 2 * SR }, () => Math.round(6000 * rnd())); const out = new Int16Array(ref.length + 400); out.set(ref, 357);

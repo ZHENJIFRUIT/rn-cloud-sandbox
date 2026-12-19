@@ -83,7 +83,7 @@ export function audioChecks(a, { minGap = 8, minWindowGap = 0, speechDb = -30, m
     { name: 'voice_above_music', ok: speech.length > 0 && median(gaps) >= minGap && gaps.every((g) => g >= minWindowGap),
       detail: { median_gap_db: speech.length ? r(median(gaps)) : null, worst_window: worst && { t: worst.t, voice_db: r(worst.voice), music_db: r(worst.music) }, min_median_gap_db: minGap, min_window_gap_db: minWindowGap } },
     { name: 'music_still_audible', ok: ducked.length > 0 ? median(ducked) <= maxDuck : a.windows.every((w) => w.source === null || w.source <= -60),
-      detail: { median_ducking_db: ducked.length ? r(median(ducked)) : null, max_ducking_db: maxDuck, windows_with_original_music: ducked.length } },
+      detail: { applicable: a.windows.some((w) => w.source !== null), median_ducking_db: ducked.length ? r(median(ducked)) : null, max_ducking_db: maxDuck, windows_with_original_music: ducked.length } },
   ];
 }
 
@@ -113,9 +113,11 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxDuck = 12 })
   for (let i = 0; i < ref.length; i++) ref[i] = Math.max(-32768, Math.min(32767, v[i] + b[i]));
   // Every decoded track must cover the whole video (±0.1 s encoder padding) before anything is compared,
   // so a short delivered track or short stems cannot hide behind the common prefix.
-  const src = pcm(source, '0:a:0');
+  // A source without audio has no music to keep: retention is then not applicable (src = null).
+  const srcHasAudio = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', source], { encoding: 'utf8' }).trim() !== '';
+  const src = srcHasAudio ? pcm(source, '0:a:0') : null;
   const cov = coverage({ delivered: o.length, voice_stem: v.length, music_stem: b.length }, dout);
-  cov.detail.source_audio = src.length;
+  cov.detail.source_audio = src ? src.length : 'none';
   add('audio_covers_full_duration', cov.ok, cov.detail);
   const lag = bestLag(o, ref);
   const a = analyze(o, v, b, { lag, src });

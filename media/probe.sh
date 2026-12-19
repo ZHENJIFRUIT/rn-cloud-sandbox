@@ -16,3 +16,7 @@ for sid in 45 46 47 48; do python media/tts_kokoro.py "$MODEL_DIR" "$sid" "$W/vo
 node media/dub.mjs --video "$W/source.mp4" --voice "$W/voice_${VOICE_SID:-47}.wav" --out "$W/dubbed.mp4"
 node media/verify.mjs --source "$W/source.mp4" --out "$W/dubbed.mp4" --expect-seconds 20 | tee "$W/verify.json"
 sha256sum "$W"/*.mp4 "$W"/*.wav | tee "$W/SHA256SUMS"
+# Voice-only case: a source without an audio track must also dub and verify.
+ffmpeg -hide_banner -loglevel error -y -i "$W/source.mp4" -map 0:v:0 -c copy "$W/source_noaudio.mp4"
+node media/dub.mjs --video "$W/source_noaudio.mp4" --voice "$W/voice_${VOICE_SID:-47}.wav" --out "$W/dubbed_noaudio.mp4"
+node media/verify.mjs --source "$W/source_noaudio.mp4" --out "$W/dubbed_noaudio.mp4" --expect-seconds 20 | tee "$W/verify_noaudio.json"
