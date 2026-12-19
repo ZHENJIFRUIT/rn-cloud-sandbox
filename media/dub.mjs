@@ -18,8 +18,9 @@ export function hasAudio(file) {
 //   1 voice stem: loudness-normalised, delayed, padded/trimmed to exactly the video duration
 //   2 music stem: the original audio ducked by the voice stem (sidechain), padded/trimmed likewise
 //   3 delivery: voice + music summed (no normalisation), limiter, AAC; picture stream copied
-// Lookahead ducking: the sidechain is the voice stem advanced by LOOKAHEAD_MS, so the music is already down
-// when a word starts (a compressor fed the voice itself only reacts after the onset and the music masks it).
+// Lookahead ducking: the sidechain is the voice stem advanced by LOOKAHEAD_MS PLUS the voice stem itself, so
+// the music is already down when a word starts (a compressor fed only the voice reacts after the onset) and
+// stays down until the word really ends (an advanced-only sidechain would release LOOKAHEAD_MS too early).
 export const LOOKAHEAD_MS = 300; // = the default voice delay, so the music is already ducked at the first word
 
 export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm }) {
@@ -35,7 +36,7 @@ export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm 
     '-c:a', 'pcm_s16le', vStem];
   const step2 = withBgm
     ? [...base, '-i', video, '-i', vStem, '-filter_complex',
-      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo,atrim=start=${(LOOKAHEAD_MS / 1000).toFixed(3)},asetpts=N/SR/TB,${full}[sc];[m][sc]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=400:makeup=1,${full}[out]`,
+      `[0:a]aresample=48000,aformat=channel_layouts=stereo,${full}[m];[1:a]aformat=channel_layouts=stereo,asplit=2[va][vb];[va]atrim=start=${(LOOKAHEAD_MS / 1000).toFixed(3)},asetpts=N/SR/TB,${full}[vahead];[vb]${full}[vnow];[vahead][vnow]amix=inputs=2:duration=longest:normalize=0[sc];[m][sc]sidechaincompress=threshold=0.04:ratio=3:attack=20:release=400:makeup=1,${full}[out]`,
       '-map', '[out]', '-c:a', 'pcm_s16le', bStem]
     : [...base, '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`, '-t', d, '-c:a', 'pcm_s16le', bStem];
   const step3 = [...base, '-i', video, '-i', vStem, '-i', bStem, '-filter_complex',
