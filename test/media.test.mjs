@@ -141,6 +141,6 @@ import { LOOKAHEAD_MS } from '../media/dub.mjs';
 test('ducking uses a lookahead sidechain (voice stem advanced) so music is down before a word starts', () => {
   const [, step2] = plan({ video: 'v.mp4', voice: 'a.wav', out: 'o.mp4', duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
   const fc = step2[step2.indexOf('-filter_complex') + 1];
-  assert.ok(LOOKAHEAD_MS > 0 && LOOKAHEAD_MS < 300, 'lookahead shorter than the voice delay');
+  assert.ok(LOOKAHEAD_MS > 0 && LOOKAHEAD_MS <= 300, 'lookahead no longer than the default voice delay');
   assert.match(fc, new RegExp(`\\[1:a\\]aformat=channel_layouts=stereo,atrim=start=${(LOOKAHEAD_MS / 1000).toFixed(3)},asetpts=N/SR/TB,asetpts=N/SR/TB,apad=whole_dur=20.042,atrim=0:20.042\\[sc\\]`));
 });

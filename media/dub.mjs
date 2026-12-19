@@ -20,7 +20,7 @@ export function hasAudio(file) {
 //   3 delivery: voice + music summed (no normalisation), limiter, AAC; picture stream copied
 // Lookahead ducking: the sidechain is the voice stem advanced by LOOKAHEAD_MS, so the music is already down
 // when a word starts (a compressor fed the voice itself only reacts after the onset and the music masks it).
-export const LOOKAHEAD_MS = 200;
+export const LOOKAHEAD_MS = 300; // = the default voice delay, so the music is already ducked at the first word
 
 export function plan({ video, voice, out, duration, delayMs, voiceLufs, withBgm }) {
   const d = duration.toFixed(3);
