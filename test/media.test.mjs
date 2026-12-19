@@ -36,9 +36,9 @@ test('rmsDb of a sine is its level', () => {
   assert.ok(Math.abs(rmsDb(tone(1, -20, 440)) + 20) < 0.2);
 });
 
-test('good mix: voice 15 dB over audible music, delivered audio = stems', () => {
+test('good mix: voice 15 dB over music ducked 8 dB, delivered audio = stems', () => {
   const v = tone(4, -20, 300, 0.5, 3.5); const b = tone(4, -35, 97);
-  assert.deepEqual(byName(audioChecks(analyze(add(v, b), v, b))), { delivered_audio_matches_stems: true, voice_present: true, voice_above_music: true, music_still_audible: true });
+  assert.deepEqual(byName(audioChecks(analyze(add(v, b), v, b, { src: tone(4, -27, 97) }))), { delivered_audio_matches_stems: true, voice_present: true, voice_above_music: true, music_still_audible: true });
 });
 
 test('CODEX R1 P1: delivered audio replaced by music only fails even with honest-looking stems', () => {
@@ -54,9 +54,15 @@ test('CODEX R1 P2: music covering half a second of speech fails despite a good a
   assert.equal(r.find((c) => c.name === 'voice_above_music').detail.worst_window.t, 19.5);
 });
 
-test('music erased under the voice fails music_still_audible', () => {
+test('music erased under the voice (ducked 23 dB from the original) fails music_still_audible', () => {
   const v = tone(4, -20, 300); const b = tone(4, -50, 97);
-  assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).music_still_audible, false);
+  assert.equal(byName(audioChecks(analyze(add(v, b), v, b, { src: tone(4, -27, 97) }))).music_still_audible, false);
+});
+
+test('fading word tails and silent lead-in windows are not speech windows', () => {
+  const v = add(tone(4, -20, 300, 0.3, 3), tone(4, -34, 300, 3, 3.5)); const b = tone(4, -36, 97);
+  const r = audioChecks(analyze(add(v, b), v, b, { src: tone(4, -30, 97) }));
+  assert.equal(byName(r).voice_above_music, true);
 });
 
 test('CODEX R2 P2: an audible insert in a silent pause fails', () => {

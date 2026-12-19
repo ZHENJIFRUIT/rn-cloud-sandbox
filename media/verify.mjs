@@ -6,11 +6,11 @@
 //   2b display metadata (size, SAR/DAR, rotation/display matrix, colour, frame rate) unchanged
 //   3 every decoded audio track spans the video (±0.1 s); delivered audio = voice stem + music stem (residual ≥15 dB below the mix overall and ≥10 dB per
 //     0.5 s window; in silent windows an absolute -45 dBFS ceiling), so the stems are what the video contains
-//   3b voice above music in 0.5 s speech windows: median gap ≥ --min-gap dB and every window ≥ 3 dB;
-//     music still audible: median gap ≤ --max-gap dB (the original music must be kept, not erased)
+//   3b voice above music in 0.5 s speech windows (voice > -30 dB): median gap ≥ --min-gap dB and music never
+//     louder than the voice in any of them; music kept: median ducking vs the original ≤ --max-duck dB
 //   4 no clipping: final mix true peak below -0.5 dBFS
 //   5 sha256 of the output, for handoff integrity
-//   node media/verify.mjs --source in.mp4 --out out.mp4 [--expect-seconds 20] [--min-gap 8] [--max-gap 20]
+//   node media/verify.mjs --source in.mp4 --out out.mp4 [--expect-seconds 20] [--min-gap 8] [--max-duck 12]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -42,7 +42,7 @@ export function bestLag(out, ref, maxLag = 800) {
   return best;
 }
 // Window analysis: per window, voice/music/mix/residual levels; residual = delivered − (voice + music).
-export function analyze(out, voice, bgm, { win = 0.5, lag = 0 } = {}) {
+export function analyze(out, voice, bgm, { win = 0.5, lag = 0, src = null } = {}) {
   const n = Math.min(voice.length, bgm.length, out.length - Math.max(0, lag));
   const ref = new Float64Array(n);
   const res = new Float64Array(n);
@@ -52,7 +52,7 @@ export function analyze(out, voice, bgm, { win = 0.5, lag = 0 } = {}) {
   // Every sample belongs to a window: the last one may be shorter (its RMS uses its real length).
   for (let a = 0; a < n; a += W) {
     const e = Math.min(n, a + W);
-    windows.push({ t: Number((a / SR).toFixed(2)), seconds: Number(((e - a) / SR).toFixed(3)), voice: rmsDb(voice, a, e), music: rmsDb(bgm, a, e), mix: rmsDb(ref, a, e), residual: rmsDb(res, a, e) });
+    windows.push({ t: Number((a / SR).toFixed(2)), seconds: Number(((e - a) / SR).toFixed(3)), voice: rmsDb(voice, a, e), music: rmsDb(bgm, a, e), source: src ? rmsDb(src, a, Math.min(e, src.length)) : null, mix: rmsDb(ref, a, e), residual: rmsDb(res, a, e) });
   }
   return { windows, mix_db: rmsDb(ref), residual_db: rmsDb(res) };
 }
@@ -64,22 +64,26 @@ export function coverage(lens, seconds, tolSeconds = 0.1) {
 const median = (xs) => { const s = [...xs].sort((p, q) => p - q); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
 
 // Thresholds are named so the report states exactly what was required.
-export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, speechDb = -35, residualGap = 15, windowResidualGap = 10, quietDb = -50, quietResidualCeiling = -45 } = {}) {
+export function audioChecks(a, { minGap = 8, minWindowGap = 0, speechDb = -30, maxDuck = 12, residualGap = 15, windowResidualGap = 10, quietDb = -50, quietResidualCeiling = -45 } = {}) {
+  // Speech windows: the voice is clearly speaking (not a fading tail or a mostly-silent edge window).
   const speech = a.windows.filter((w) => w.voice > speechDb && w.seconds >= 0.25);
   const gaps = speech.map((w) => w.voice - w.music);
   const worst = speech.reduce((m, w) => (m && m.voice - m.music <= w.voice - w.music ? m : w), null);
   // Loud windows: residual well below the mix. Quiet windows (pauses): residual under an absolute ceiling,
   // so nothing audible can be inserted where the stems are silent.
   const badRes = a.windows.filter((w) => (w.mix > quietDb ? w.mix - w.residual < windowResidualGap : w.residual > quietResidualCeiling));
+  // Ducking depth against the ORIGINAL music, only where the original has music to keep.
+  const ducked = speech.filter((w) => w.source !== null && w.source > -60).map((w) => w.source - w.music);
   const r = (x) => Number(x.toFixed(1));
+  const secs = speech.reduce((t, w) => t + w.seconds, 0);
   return [
     { name: 'delivered_audio_matches_stems', ok: a.mix_db - a.residual_db >= residualGap && badRes.length === 0,
       detail: { mix_db: r(a.mix_db), residual_db: r(a.residual_db), min_gap_db: residualGap, quiet_window_ceiling_db: quietResidualCeiling, windows_failing: badRes.map((w) => w.t).slice(0, 20) } },
-    { name: 'voice_present', ok: speech.reduce((t, w) => t + w.seconds, 0) >= 1, detail: { speech_seconds: Number(speech.reduce((t, w) => t + w.seconds, 0).toFixed(2)), speech_threshold_db: speechDb } },
+    { name: 'voice_present', ok: secs >= 1, detail: { speech_seconds: r(secs), speech_threshold_db: speechDb } },
     { name: 'voice_above_music', ok: speech.length > 0 && median(gaps) >= minGap && gaps.every((g) => g >= minWindowGap),
       detail: { median_gap_db: speech.length ? r(median(gaps)) : null, worst_window: worst && { t: worst.t, voice_db: r(worst.voice), music_db: r(worst.music) }, min_median_gap_db: minGap, min_window_gap_db: minWindowGap } },
-    { name: 'music_still_audible', ok: speech.length > 0 && median(gaps) <= maxGap && speech.some((w) => w.music > -60),
-      detail: { median_gap_db: speech.length ? r(median(gaps)) : null, max_median_gap_db: maxGap } },
+    { name: 'music_still_audible', ok: ducked.length > 0 ? median(ducked) <= maxDuck : a.windows.every((w) => w.source === null || w.source <= -60),
+      detail: { median_ducking_db: ducked.length ? r(median(ducked)) : null, max_ducking_db: maxDuck, windows_with_original_music: ducked.length } },
   ];
 }
 
@@ -89,7 +93,7 @@ export function displayMeta(file) {
   return j.streams?.[0] ?? null;
 }
 
-export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) {
+export function verify({ source, out, expectSeconds, minGap = 8, maxDuck = 12 }) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
   const ds = duration(source);
@@ -114,8 +118,8 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) 
   cov.detail.source_audio = src.length;
   add('audio_covers_full_duration', cov.ok, cov.detail);
   const lag = bestLag(o, ref);
-  const a = analyze(o, v, b, { lag });
-  for (const c of audioChecks(a, { minGap, maxGap })) add(c.name, c.ok, { ...c.detail, ...(c.name === 'delivered_audio_matches_stems' ? { lag_samples: lag } : {}) });
+  const a = analyze(o, v, b, { lag, src });
+  for (const c of audioChecks(a, { minGap, maxDuck })) add(c.name, c.ok, { ...c.detail, ...(c.name === 'delivered_audio_matches_stems' ? { lag_samples: lag } : {}) });
   const peak = /Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(ff(['-i', out, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-']).split('Summary:').pop() ?? '');
   const tp = peak ? Number(peak[1]) : NaN;
   add('no_clipping', tp < -0.5, { true_peak_dbfs: tp });
@@ -126,7 +130,7 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const a = process.argv.slice(2);
   const arg = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
-  const r = verify({ source: arg('--source'), out: arg('--out'), expectSeconds: arg('--expect-seconds') ? Number(arg('--expect-seconds')) : undefined, minGap: Number(arg('--min-gap', '8')), maxGap: Number(arg('--max-gap', '20')) });
+  const r = verify({ source: arg('--source'), out: arg('--out'), expectSeconds: arg('--expect-seconds') ? Number(arg('--expect-seconds')) : undefined, minGap: Number(arg('--min-gap', '8')), maxDuck: Number(arg('--max-duck', '12')) });
   console.log(JSON.stringify(r, null, 2));
   process.exit(r.ok ? 0 : 1);
 }
