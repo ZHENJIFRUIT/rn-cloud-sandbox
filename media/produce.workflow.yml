@@ -63,7 +63,9 @@ jobs:
           set -euo pipefail
           python media/tts_kokoro.py kokoro-multi-lang-v1_0 "$SID" out/voice.wav "$(cat "in/${SCRIPT#*/}")"
           # A segmented script already places every sentence at its subtitle time, so no extra delay.
-          DELAY=0.3; grep -q '^@' "in/${SCRIPT#*/}" && DELAY=0
+          # Same parser as the TTS step decides (no separate pattern that could disagree with it).
+          MODE=$(python media/tts_kokoro.py --check "$(cat "in/${SCRIPT#*/}")"); echo "script mode: $MODE"
+          DELAY=0.3; [[ "$MODE" == segments=* ]] && DELAY=0
           node media/dub.mjs --video "in/${SOURCE#*/}" --voice out/voice.wav --out "out/${TASK}_dubbed.mp4" --delay "$DELAY"
           set +e; node media/verify.mjs --source "in/${SOURCE#*/}" --out "out/${TASK}_dubbed.mp4" --expect-seconds "$EXPECT" > out/verify.json; rc=$?; set -e
           cat out/verify.json

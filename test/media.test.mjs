@@ -161,6 +161,8 @@ test('segment layout refuses a sentence that would run into the next subtitle', 
 });
 test('produce workflow: segmented scripts are dubbed with no extra delay', () => {
   const wf = readFileSync(new URL('../media/produce.workflow.yml', import.meta.url), 'utf8');
-  assert.match(wf, /DELAY=0\.3; grep -q '\^@' "in\/\$\{SCRIPT#\*\/\}" && DELAY=0/);
+  assert.match(wf, /MODE=\$\(python media\/tts_kokoro\.py --check "\$\(cat "in\/\$\{SCRIPT#\*\/\}"\)"\)/);
+  assert.match(wf, /DELAY=0\.3; \[\[ "\$MODE" == segments=\* \]\] && DELAY=0/);
+  assert.match(py(['--check', '  @0.3 一\n\t@6 二']).out, /^segments=2/, 'indented segment lines are detected by the same parser');
   assert.match(wf, /--delay "\$DELAY"/);
 });
