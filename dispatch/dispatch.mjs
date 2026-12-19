@@ -2,6 +2,7 @@
 // RN-INFRA-006 dispatch guard CLI for a seat's cloud routine (REST only; GraphQL is blocked there).
 //   find   --seat SEAT                                   → id of the oldest unprocessed dispatch comment
 //   check  --seat SEAT --comment-id N                    → exit 0 only if it may run
+//   stop   --seat SEAT                                   → exit 0 if no STOP, 3 if STOP (gate before any push)
 //   record --seat SEAT --comment-id N --result claimed|done|rejected|blocked [--session S] [--note T]
 // Exit: 0 ok, 2 usage/fetch, 3 STOP, 4 daily cap, 5 attempt cap, 6 duplicate/stale, 7 invalid (answer once),
 // 8 not for this runner / own output (ignore silently).
@@ -53,9 +54,10 @@ function main(argv) {
   const cmd = argv[0];
   const seat = arg('--seat');
   const now = arg('--now', new Date().toISOString());
-  if (!['find', 'check', 'record'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
+  if (!['find', 'check', 'record', 'stop'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
   const s = stopState({ remote: remoteStop });
   if (s.stop) out({ ok: false, code: 3, reason: 'STOP', why: s.why });
+  if (cmd === 'stop') out({ ok: true, code: 0, reason: 'NO_STOP' });
   const ledger = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : { entries: [] };
   if (cmd === 'find') {
     // Inbox = OPEN issue titled exactly "[RN-INBOX] SEAT"; scan its recent comments, oldest first.

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Fictional fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -157,4 +158,10 @@ test('CODEX R1 P2: a capped dispatch is recorded as blocked once and then is a d
   assert.ok(b.ok);
   assert.equal(run(b.ledger, c).reason, 'DUPLICATE');
   assert.equal(record(empty, cmt(D()), INBOX, 'blocked', { stop: false, now: NOW, seat: 'CLAUDE' }).reason, 'NOT_CAPPED');
+});
+
+test('CODEX R2 P2: the real ffprobe call captures stderr (no URL can leak through it)', () => {
+  const src = readFileSync(new URL('../media/fetch-asset.mjs', import.meta.url), 'utf8');
+  const line = src.split('\n').find((l) => l.startsWith('const realProbe'));
+  assert.match(line, /stdio: \['ignore', 'pipe', 'pipe'\]/);
 });

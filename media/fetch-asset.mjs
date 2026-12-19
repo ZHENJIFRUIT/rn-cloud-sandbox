@@ -15,7 +15,8 @@ const SHA = /^[0-9a-f]{64}$/;
 
 // gh(args, {binary}) → string | Buffer ; probe(file) → seconds. Both injectable for tests.
 const realGh = (args, opts = {}) => execFileSync('gh', args, { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'], ...(opts.binary ? {} : { encoding: 'utf8' }) });
-const realProbe = (f) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], { encoding: 'utf8' }).trim());
+const realProbe = (f) => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
+// stderr is captured (never forwarded) so a failing probe cannot print a private URL.
 
 export function fetchAsset({ ref, sha256, out, duration, gh = realGh, probe = realProbe }) {
   const m = REF.exec(ref ?? '');

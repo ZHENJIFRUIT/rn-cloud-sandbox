@@ -24,5 +24,7 @@ STEPS (same guard flow as CLAUDE; seat MAYA, kind copy-draft):
    with node media/fetch-asset.mjs (refuse on any mismatch → BLOCKED on #2). Write drafts/<eventId>/script.txt
    (spoken Taiwan Mandarin, fits the stated seconds) and drafts/<eventId>/copy.md (shopping copy; use the
    affiliate link only if the brief contains it). Claims must come from the brief; no invented specs or prices.
-7. Push those files to the private repo on branch maya/<eventId> (clone over git, new branch only).
+7. STOP gate: node dispatch/dispatch.mjs stop --seat MAYA must exit 0 immediately before the push; any other exit
+   → stop silently, push nothing, post nothing. Then push those files to the private repo on branch
+   maya/<eventId> (clone over git, new branch only).
 8. record --result done — exit 0 required (3 → stop silently, publish nothing; other → BLOCKED on #2); commit; push. Post DONE on #2 with the private branch name and sha256 of each file. Stop.
