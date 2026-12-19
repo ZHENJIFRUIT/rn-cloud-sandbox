@@ -4,8 +4,8 @@
 //   1 duration within ±0.15 s of the source (and of --expect-seconds if given)
 //   2 picture kept: the output video stream's packets have the same MD5 as the source's
 //   2b display metadata (size, SAR/DAR, rotation/display matrix, colour, frame rate) unchanged
-//   3 delivered audio = voice stem + music stem (residual ≥15 dB below the mix overall and ≥10 dB per
-//     0.5 s window), so the stems measured below are what the video really contains
+//   3 every decoded audio track spans the video (±0.1 s); delivered audio = voice stem + music stem (residual ≥15 dB below the mix overall and ≥10 dB per
+//     0.5 s window; in silent windows an absolute -45 dBFS ceiling), so the stems are what the video contains
 //   3b voice above music in 0.5 s speech windows: median gap ≥ --min-gap dB and every window ≥ 3 dB;
 //     music still audible: median gap ≤ --max-gap dB (the original music must be kept, not erased)
 //   4 no clipping: final mix true peak below -0.5 dBFS
@@ -54,18 +54,25 @@ export function analyze(out, voice, bgm, { win = 0.5, lag = 0 } = {}) {
   }
   return { windows, mix_db: rmsDb(ref), residual_db: rmsDb(res) };
 }
+export function coverage(lens, seconds, tolSeconds = 0.1) {
+  const expected = Math.round(seconds * SR);
+  const tol = Math.round(tolSeconds * SR);
+  return { ok: Object.values(lens).every((n) => Math.abs(n - expected) <= tol), detail: { expected_samples: expected, tolerance_samples: tol, ...lens } };
+}
 const median = (xs) => { const s = [...xs].sort((p, q) => p - q); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
 
 // Thresholds are named so the report states exactly what was required.
-export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, speechDb = -35, residualGap = 15, windowResidualGap = 10 } = {}) {
+export function audioChecks(a, { minGap = 8, maxGap = 20, minWindowGap = 3, speechDb = -35, residualGap = 15, windowResidualGap = 10, quietDb = -50, quietResidualCeiling = -45 } = {}) {
   const speech = a.windows.filter((w) => w.voice > speechDb);
   const gaps = speech.map((w) => w.voice - w.music);
   const worst = speech.reduce((m, w) => (m && m.voice - m.music <= w.voice - w.music ? m : w), null);
-  const badRes = a.windows.filter((w) => w.mix > -50 && w.mix - w.residual < windowResidualGap);
+  // Loud windows: residual well below the mix. Quiet windows (pauses): residual under an absolute ceiling,
+  // so nothing audible can be inserted where the stems are silent.
+  const badRes = a.windows.filter((w) => (w.mix > quietDb ? w.mix - w.residual < windowResidualGap : w.residual > quietResidualCeiling));
   const r = (x) => Number(x.toFixed(1));
   return [
     { name: 'delivered_audio_matches_stems', ok: a.mix_db - a.residual_db >= residualGap && badRes.length === 0,
-      detail: { mix_db: r(a.mix_db), residual_db: r(a.residual_db), min_gap_db: residualGap, windows_failing: badRes.map((w) => w.t).slice(0, 20) } },
+      detail: { mix_db: r(a.mix_db), residual_db: r(a.residual_db), min_gap_db: residualGap, quiet_window_ceiling_db: quietResidualCeiling, windows_failing: badRes.map((w) => w.t).slice(0, 20) } },
     { name: 'voice_present', ok: speech.length * 0.5 >= 1, detail: { speech_seconds: speech.length * 0.5, speech_threshold_db: speechDb } },
     { name: 'voice_above_music', ok: speech.length > 0 && median(gaps) >= minGap && gaps.every((g) => g >= minWindowGap),
       detail: { median_gap_db: speech.length ? r(median(gaps)) : null, worst_window: worst && { t: worst.t, voice_db: r(worst.voice), music_db: r(worst.music) }, min_median_gap_db: minGap, min_window_gap_db: minWindowGap } },
@@ -98,6 +105,10 @@ export function verify({ source, out, expectSeconds, minGap = 8, maxGap = 20 }) 
   const b = pcm(`${out}.bgm.wav`);
   const ref = new Int16Array(Math.min(v.length, b.length));
   for (let i = 0; i < ref.length; i++) ref[i] = Math.max(-32768, Math.min(32767, v[i] + b[i]));
+  // Every decoded track must cover the whole video (±0.1 s encoder padding) before anything is compared,
+  // so a short delivered track or short stems cannot hide behind the common prefix.
+  const cov = coverage({ delivered: o.length, voice_stem: v.length, music_stem: b.length }, dout);
+  add('audio_covers_full_duration', cov.ok, cov.detail);
   const lag = bestLag(o, ref);
   const a = analyze(o, v, b, { lag });
   for (const c of audioChecks(a, { minGap, maxGap })) add(c.name, c.ok, { ...c.detail, ...(c.name === 'delivered_audio_matches_stems' ? { lag_samples: lag } : {}) });

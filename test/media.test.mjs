@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterGraph } from '../media/dub.mjs';
-import { analyze, audioChecks, bestLag, rmsDb, SR } from '../media/verify.mjs';
+import { analyze, audioChecks, bestLag, coverage, rmsDb, SR } from '../media/verify.mjs';
 
 test('filter graph ducks the original music under the voice and keeps the full length', () => {
   const g = filterGraph({ duration: 20.042, delayMs: 300, voiceLufs: -16, withBgm: true });
@@ -53,6 +53,22 @@ test('CODEX R1 P2: music covering half a second of speech fails despite a good a
 test('music erased under the voice fails music_still_audible', () => {
   const v = tone(4, -20, 300); const b = tone(4, -50, 97);
   assert.equal(byName(audioChecks(analyze(add(v, b), v, b))).music_still_audible, false);
+});
+
+test('CODEX R2 P2: an audible insert in a silent pause fails', () => {
+  const v = add(tone(20, -20, 300, 0, 10), tone(20, -20, 300, 10.5, 20)); const b = add(tone(20, -35, 97, 0, 10), tone(20, -35, 97, 10.5, 20));
+  const good = byName(audioChecks(analyze(add(v, b), v, b)));
+  assert.equal(good.delivered_audio_matches_stems, true);
+  const tampered = add(v, b, tone(20, -20, 1000, 10, 10.5));
+  const r = audioChecks(analyze(tampered, v, b));
+  assert.equal(byName(r).delivered_audio_matches_stems, false);
+  assert.deepEqual(r[0].detail.windows_failing, [10]);
+});
+
+test('CODEX R2 P2: short delivered audio or short stems fail coverage', () => {
+  assert.equal(coverage({ delivered: 20 * SR, voice_stem: 20 * SR, music_stem: 20 * SR + 500 }, 20).ok, true);
+  assert.equal(coverage({ delivered: 2 * SR, voice_stem: 20 * SR, music_stem: 20 * SR }, 20).ok, false);
+  assert.equal(coverage({ delivered: 20 * SR, voice_stem: 2 * SR, music_stem: 2 * SR }, 20).ok, false);
 });
 
 test('bestLag finds an encoder delay', () => {
