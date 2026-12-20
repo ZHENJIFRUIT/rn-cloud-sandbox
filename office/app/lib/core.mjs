@@ -256,7 +256,10 @@ export function buildTasks(src, nowIso) {
 export function collectionHealth(src) {
   const parts = [src?.board, src?.inboxes, src?.ledger, src?.trees?.[CANON_BRANCH], src?.trees?.[LEDGER_BRANCH]];
   const ok = parts.map((x) => x?.ok === true);
-  return { any: ok.some(Boolean), all: ok.every(Boolean) && validLedger(src) };
+  // Every grant file the canonical tree lists must also have been read, or authorisation is incomplete.
+  const grantsOk = !okTree(src ?? {}, CANON_BRANCH) || src.trees[CANON_BRANCH].paths
+    .filter((p) => /^duty\/[A-Z]+\.json$/.test(p)).every((p) => src.grants?.[p.slice(5, -5)]?.ok === true);
+  return { any: ok.some(Boolean), all: ok.every(Boolean) && validLedger(src) && grantsOk };
 }
 
 function sourceList(src) {
@@ -310,14 +313,21 @@ export function project(src, nowIso) {
       if (h <= EXPIRY_WARN_H) next.push({ level: 'warn', text: `${m.seat} 值班授權將在 ${Math.max(0, Math.round(h))} 小時內到期`, url: sources.find((s) => s.id === 'canon').url });
     }
   }
+  for (const m of team.filter((x) => x.auth.reason === 'GRANT_UNREADABLE')) next.push({ level: 'warn', text: `${m.seat} 值班授權檔無法讀取，授權狀態未知`, url: sources.find((x) => x.id === 'canon').url });
   for (const s of sources.filter((x) => !x.ok && x.id !== 'private')) next.push({ level: 'warn', text: `資料來源無法讀取：${s.label}（${s.error}）`, url: s.url });
   for (const f of flags.filter((x) => ['DONE_RECEIPT_LEDGER_MISMATCH', 'RECEIPT_WITHOUT_LEDGER'].includes(x.kind))) next.push({ level: 'warn', text: `回執與帳本不一致：${f.eventId}`, url: f.url ?? null });
   const globalStop = team.find((m) => m.seat === 'MAYA').stop.files.filter((f) => f.scope === 'global');
   // Projects: only verified records; RN SELECT business counts need the private adapter.
+  // Project totals count each task once (task id + seat), in the state of its latest attempt; retries are attempts.
   const projects = new Map();
-  for (const t of tasks) {
+  const seenTask = new Set();
+  for (const t of tasks) { // tasks are newest first, so the first one seen per identity is the latest attempt
+    const key = t.taskId ? `${t.taskId}|${t.seat}` : `event|${t.eventId}`;
     const p = t.project ?? '（未編號）';
-    if (!projects.has(p)) projects.set(p, { id: p, tasks: [] });
+    if (!projects.has(p)) projects.set(p, { id: p, tasks: [], events: 0 });
+    projects.get(p).events++;
+    if (seenTask.has(key)) continue;
+    seenTask.add(key);
     projects.get(p).tasks.push(t);
   }
   const notConnected = { status: 'not_connected' };
@@ -330,7 +340,7 @@ export function project(src, nowIso) {
     owner: { approvals, next, globalStop: { known: okTree(src, CANON_BRANCH) && okTree(src, LEDGER_BRANCH), files: globalStop } },
     team,
     tasks,
-    projects: [...projects.values()].map((p) => ({ id: p.id, total: p.tasks.length, byState: p.tasks.reduce((m, t) => ({ ...m, [t.state]: (m[t.state] ?? 0) + 1 }), {}), latestAt: p.tasks[0]?.at ?? null })),
+    projects: [...projects.values()].map((p) => ({ id: p.id, total: p.tasks.length, events: p.events, byState: p.tasks.reduce((m, t) => ({ ...m, [t.state]: (m[t.state] ?? 0) + 1 }), {}), latestAt: p.tasks[0]?.at ?? null })),
     rnSelect: { target: RN_SELECT_TARGET, candidate: notConnected, verified: notConnected, listed: notConnected, note: '選品數需經核准的私有資料路徑；目標不是成果' },
     revenue: {
       clicks: notConnected, eligibleOrders: notConnected, approvedCommission: notConnected, settled: notConnected,

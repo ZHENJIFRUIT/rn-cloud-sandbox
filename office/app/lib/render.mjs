@@ -101,7 +101,7 @@ function team(s) {
 function projects(s) {
   const r = s.repo;
   const sel = s.rnSelect;
-  const rows = s.projects.map((p) => `<li><strong>${esc(p.id)}</strong> 共 ${p.total} 筆：${Object.entries(p.byState).map(([k, v]) => `${esc(WORK[k] ?? k)} ${v}`).join('、')}${p.latestAt ? `<span class="muted">（最新 ${esc(taipei(p.latestAt))}）</span>` : ''}</li>`).join('');
+  const rows = s.projects.map((p) => `<li><strong>${esc(p.id)}</strong> 共 ${p.total} 項任務${p.events > p.total ? `（${p.events} 次派工，含重試）` : ''}：${Object.entries(p.byState).map(([k, v]) => `${esc(WORK[k] ?? k)} ${v}`).join('、')}${p.latestAt ? `<span class="muted">（最新 ${esc(taipei(p.latestAt))}）</span>` : ''}</li>`).join('');
   const recent = s.tasks.slice(0, 20).map((t) => `<li>${badge(t.state, WORK[t.state])} ${link(t.url, [t.taskId ?? '（無任務編號）', t.eventId].filter(Boolean).join('｜'), r)} <span class="muted">${esc(t.seat ?? '')} ${esc(taipei(t.at))}${t.attempts > 1 ? `，第 ${t.attempts} 次派工` : ''}${t.note ? `，${esc(t.note)}` : ''}</span></li>`).join('');
   return `<section class="card" aria-labelledby="h-sel"><h2 id="h-sel">RN SELECT 選品</h2>
 <dl class="metrics"><dt>候選</dt><dd>${metricText(sel.candidate)}</dd><dt>已驗證</dt><dd>${metricText(sel.verified)}</dd><dt>已上架</dt><dd>${metricText(sel.listed)}</dd><dt>目標</dt><dd>${esc(sel.target)}（目標，不是成果）</dd></dl>

@@ -440,3 +440,22 @@ test('R3 P2: malformed kinds, dailyTasks or a non-scalar approval never authoris
   const s = snap((x) => { x.grants.MAYA.grant.kinds = null; });
   assert.equal(seat(s, 'MAYA').auth.state, 'not_authorized');
 });
+
+// ---- CODEX R4 (178e1ce) regressions --------------------------------------------------------------------------
+test('R4 P2: an unread grant file makes the collection incomplete (last good snapshot is kept)', async () => {
+  const { collectionHealth } = await import('../office/app/lib/core.mjs');
+  const x = testSources(); x.grants.MAYA = { ok: false, error: 'NETWORK' };
+  assert.deepEqual(collectionHealth(x), { any: true, all: false });
+  const s = project(x, TEST_NOW);
+  assert.ok(s.owner.next.some((n) => n.text.includes('值班授權檔無法讀取')));
+});
+
+test('R4 P2: project totals count a retried task once, in the state of its latest attempt', () => {
+  const s = snap();
+  const p = s.projects.find((y) => y.id === 'RN-TS-0001');
+  assert.equal(p.total, 1);
+  assert.equal(p.events, 2);
+  assert.deepEqual(p.byState, { pending: 1 });
+  assert.match(renderView('projects', { snapshot: s, now: TEST_NOW }), /共 1 項任務（2 次派工，含重試）/);
+  assert.equal(s.tasks.filter((t) => t.taskId === 'RN-TS-0001-MKT-001').length, 2); // history keeps both attempts
+});
