@@ -142,3 +142,14 @@ test('CODEX R3 P2: pagination reads past page 19 and refuses truncated history',
   await assert.rejects(gh('repos/x/y/issues/2/comments', pages(MAX_PAGES * 100 + 1)), /truncated/);
   await assert.rejects(gh('p', async () => ({ ok: false, status: 403 })), /403/);
 });
+
+test('RN-OFFICE-002: compound task ids, D- event ids and FAILED are read as receipts', () => {
+  const ev = parseEvents([
+    c(OWNER, '2026-01-01T00:00:00Z', '【MAYA】\nRN-SH-0001-MKT-001 | MAYA | ACK | x'),
+    c(OWNER, '2026-01-01T00:01:00Z', '【MAYA】\nD-20260101-001 | MAYA | NACK | KIND'),
+    c(OWNER, '2026-01-01T00:02:00Z', '【MAYA】\nRN-SH-0001-MKT-001 | MAYA | FAILED | TIME_LIMIT'),
+    c(OWNER, '2026-01-01T00:03:00Z', '【NOVA｜RN-SH-0001-MKT-002｜go】'),
+  ]);
+  assert.deepEqual(ev.receipts.map((r) => [r.task, r.verb]), [['RN-SH-0001-MKT-001', 'ACK'], ['D-20260101-001', 'NACK'], ['RN-SH-0001-MKT-001', 'FAILED']]);
+  assert.deepEqual(ev.tasks.map((t) => t.id), ['RN-SH-0001-MKT-002']);
+});

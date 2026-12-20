@@ -20,8 +20,12 @@ export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'DOT', 'MAYA'];
 export const BOT_SEATS = { 'chatgpt-codex-connector[bot]': 'CODEX' };
 export const DEFAULT_OWNERS = ['ZHENJIFRUIT'];
 export const HEARTBEAT_FRESH_MIN = 90; // hourly schedule + slack
-const VERBS = new Set(['ACK', 'DONE', 'BLOCKED', 'NACK']);
-const RECEIPT_RE = /^\s*(RN-[A-Z]+-\d{3})\s*\|\s*([A-Z]+)\s*\|\s*([A-Z]+)\b/;
+const VERBS = new Set(['ACK', 'DONE', 'BLOCKED', 'NACK', 'FAILED']);
+// Task ids: RN-AREA-123, RN-SH-0001, compound RN-SH-0001-MKT-001; dispatch event ids D-YYYYMMDD-NNN (NACK lines
+// name the event because a refused dispatch may have no task id).
+export const TASK_ID = String.raw`RN-[A-Z]+-\d{3,4}(?:-[A-Z]+-\d{3})?`;
+export const EVENT_ID = String.raw`D-\d{8}-\d{3}`;
+const RECEIPT_RE = new RegExp(String.raw`^\s*(${TASK_ID}|${EVENT_ID})\s*\|\s*([A-Z]+)\s*\|\s*([A-Z]+)\b`);
 const HB_RE = /^\s*RN-HB\s*\|\s*([A-Z]+)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(.*)$/;
 
 // A heading such as 【本機 CLAUDE】 / 【CLAUDE 雲端】 / 【NOVA｜…】 says who claims to write the comment.
@@ -79,7 +83,7 @@ export function parseEvents(comments, { owners = DEFAULT_OWNERS } = {}) {
     if (!seat && named.size > 1) flags.push({ kind: 'AMBIGUOUS_MULTI_SEAT_COMMENT_IGNORED', seats: [...named], ...ref });
     if (seat) activity.push({ seat, ...ref, identity });
     // Tasks are opened only by a NOVA-headed comment from an allowed author, at its heading.
-    const t = /^\s*【NOVA｜(RN-[A-Z]+-\d{3})｜/.exec(c.body ?? '');
+    const t = new RegExp(String.raw`^\s*【NOVA｜(${TASK_ID})｜`).exec(c.body ?? '');
     if (t && !botSeat && declared === 'NOVA' && !tasks.has(t[1])) tasks.set(t[1], { id: t[1], opened_at: c.created_at, url: c.html_url, comment_id: c.id });
     for (const e of rs) {
       const consistent = seat === e.seat;
@@ -152,7 +156,8 @@ export const MAX_PAGES = 100;
 export async function gh(path, fetchImpl = globalThis.fetch) {
   const fetch = fetchImpl;
   const headers = { accept: 'application/vnd.github+json', 'user-agent': 'rn-status' };
-  if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const token = typeof process !== 'undefined' ? process.env?.GITHUB_TOKEN : undefined;
+  if (token) headers.authorization = `Bearer ${token}`;
   const out = [];
   // Follow every page; never present a truncated history as current status.
   for (let page = 1; ; page++) {
@@ -193,6 +198,7 @@ async function main(argv) {
   process.stdout.write(argv.includes('--json') ? `${JSON.stringify(st, null, 2)}\n` : `${toMarkdown(st)}\n`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Guarded so a browser can import the parser (office/app) without a `process` global.
+if (typeof process !== 'undefined' && import.meta.url === `file://${process.argv?.[1]}`) {
   main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });
 }

@@ -1,0 +1,38 @@
+# RN-OFFICE-002 tests: read-only token, no secrets, 10-minute cap, office branches only. No deploy, no Pages.
+# Stop: create office/STOP on the branch (scope: RN-OFFICE-002 only; pilot/STOP keeps governing the pilot CI).
+name: office tests
+on:
+  push:
+    branches: ['rn-pilot/office-**']
+permissions:
+  contents: read
+  issues: read
+concurrency:
+  group: office-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    if: ${{ github.repository == 'ZHENJIFRUIT/rn-cloud-sandbox' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Stop switch
+        id: stop
+        run: |
+          if [ -e office/STOP ]; then echo "office/STOP present: skipping"; echo "stopped=1" >> "$GITHUB_OUTPUT"; else echo "stopped=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Tests
+        if: steps.stop.outputs.stopped == '0'
+        run: |
+          echo "sha=$GITHUB_SHA"; node --version
+          TZ=UTC node --test test/office.test.mjs test/rnstatus.test.mjs
+      - name: Read-only projection from the real public sources (summary only; no artifact, no deploy)
+        if: steps.stop.outputs.stopped == '0'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node office/collect.mjs --summary

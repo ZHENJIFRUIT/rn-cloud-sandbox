@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RN Owner">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data:; style-src 'self'; script-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<title>RN OWNER CENTER</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到主要內容</a>
+<header class="top">
+  <h1>RN OWNER CENTER <span class="ver">V1.0 開發版・唯讀</span></h1>
+  <div class="actions">
+    <button type="button" id="refresh" class="btn">重新整理</button>
+    <button type="button" id="live" class="btn">即時讀取 GitHub</button>
+  </div>
+  <p id="mode" class="muted" aria-live="polite"></p>
+</header>
+<main id="main" tabindex="-1" aria-live="polite"></main>
+<nav class="bottom" aria-label="主選單" id="nav"></nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>
