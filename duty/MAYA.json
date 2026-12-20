@@ -1,9 +1,9 @@
 {
   "seat": "MAYA",
   "approvedBy": "NOVA",
-  "approval": "7878894167",
-  "activates": "2027-03-01T00:00:00Z",
-  "expires": "2027-03-08T00:00:00Z",
+  "approval": "7879739720",
+  "activates": "2026-12-20T03:35:00Z",
+  "expires": "2026-12-27T03:35:00Z",
   "kinds": ["product-research", "copy-assets", "marketing-plan", "data-analysis"],
   "dailyTasks": 4,
   "revoked": false
