@@ -47,7 +47,7 @@ checks the file. Measured in the cloud (one-shot read-only probes, no writes):
 - `disallowed_tools` does remove tools: after the block the session has Bash, Read, Glob, Grep, Write, Edit,
   ToolSearch and the deferred WebSearch/WebFetch only; a ToolSearch for the blocked names returns nothing.
 - WebSearch works. WebFetch reaches only hosts on the environment network allowlist (code.claude.com worked;
-  example.com, en.wikipedia.org, shopee.tw, facebook.com, support.google.com, docs.github.com did not). Widening
+  example.com, en.wikipedia.org, an e-commerce site, facebook.com, support.google.com, docs.github.com did not). Widening
   that list is an environment setting shared with other routines and is not done.
 
 ## Rollback (any one is enough; fastest first)

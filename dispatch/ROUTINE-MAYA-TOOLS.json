@@ -22,6 +22,6 @@
     "before_block": "cse_015a1nFkojv6SCU2wqHdJ18t: allowed_tools [WebSearch, WebFetch] only, yet the session listed Bash, Write, Agent, CronCreate, PushNotification, Monitor, add_repo, subscribe_pr_activity ...",
     "after_block": "cse_015a1nFmt6dXvsRsNmqf8Mz2 and cse_015a1nFnkWFiLLHYbi6YFDAq: tools = Bash, Edit, Glob, Grep, Read, ToolSearch, Write + deferred WebSearch, WebFetch; ToolSearch for the blocked names returned none",
     "required_ok": "cse_015a1nFmzPu4DKfoXWgaFBEP: Bash, Read, Glob, Grep, WebSearch OK; stop --seat MAYA exit 3 (canonical intake/STOP)",
-    "network": "WebFetch reached code.claude.com only; example.com, en.wikipedia.org, shopee.tw, www.facebook.com, support.google.com, docs.github.com fail with getaddrinfo ENOTFOUND (environment network allowlist)"
+    "network": "WebFetch reached code.claude.com only; example.com, en.wikipedia.org, an e-commerce site, www.facebook.com, support.google.com, docs.github.com fail with getaddrinfo ENOTFOUND (environment network allowlist)"
   }
 }
