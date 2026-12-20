@@ -62,8 +62,9 @@ function banners(snap, st) {
 function home(s, st) {
   const r = s.repo;
   const gs = s.owner.globalStop;
-  const stopCard = !gs.known ? badge('unknown', '全域 STOP：未知（來源無法讀取）')
-    : gs.files.length ? `${badge('stop', '全域 STOP 啟用中')}<ul>${gs.files.map((f) => `<li>${esc(f.branch)}：${esc(f.path)}</li>`).join('')}</ul>`
+  // A STOP that was seen is shown even if another source is unreadable; only "no STOP" needs every source.
+  const stopCard = gs.files.length ? `${badge('stop', '全域 STOP 啟用中')}<ul>${gs.files.map((f) => `<li>${esc(f.branch)}：${esc(f.path)}</li>`).join('')}</ul>${gs.known ? '' : '<p class="muted">另有來源無法讀取。</p>'}`
+    : !gs.known ? badge('unknown', '全域 STOP：未知（來源無法讀取）')
       : badge('ok', '全域 STOP：未啟用');
   const ap = s.owner.approvals;
   const apBody = ap.status === 'unavailable' ? '<p>無法讀取看板，待批准事項未知。</p>'

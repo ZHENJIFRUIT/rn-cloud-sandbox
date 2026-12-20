@@ -401,3 +401,28 @@ test('R1 P2: an invalid ledger structure is reported as an unavailable source, n
   assert.equal(s.sources.find((y) => y.id === 'ledger').error, 'INVALID_PAYLOAD');
   assert.ok(s.owner.next.some((n) => n.text.includes('派工帳本')));
 });
+
+// ---- CODEX R2 (5f82561) regressions --------------------------------------------------------------------------
+test('R2 P2: malformed ledger taskId/kind are dropped, never copied into the snapshot', () => {
+  const s = snap((x) => { x.inboxes = { ok: false, error: 'HTTP_500' }; x.ledger.data.entries[0].taskId = { copy: 'secret business text', card: '4111 1111 1111 1111' }; x.ledger.data.entries[1].kind = 'Bad Kind!'; });
+  assert.ok(!JSON.stringify(s).includes('secret business text'));
+  assert.ok(!JSON.stringify(s).includes('Bad Kind'));
+  assert.ok(s.flags.some((f) => f.kind === 'LEDGER_ENTRIES_IGNORED'));
+});
+
+test('R2 P2: a public DONE for an event the ledger does not have stays unknown even when dispatches are unreadable', () => {
+  const s = snap((x) => { x.inboxes = { ok: false, error: 'HTTP_500' }; x.board.comments.push(cm(2, '2026-12-20T07:55:00Z', '【MAYA】\nRN-TS-0001-MKT-001 | MAYA | DONE | event D-20261220-903')); });
+  const t = task(s, 'D-20261220-903');
+  assert.equal(t.state, 'unknown');
+  assert.match(t.note, /帳本沒有此事件紀錄/);
+  // Historical board-only tasks (no event id) keep their board state.
+  assert.equal(s.tasks.find((x) => x.taskId === 'RN-TEST-001').state, 'completed');
+});
+
+test('R2 P2: an observed global STOP is shown on Home even if the other tree is unreadable', () => {
+  const s = snap((x) => { x.trees['rn-pilot/intake-001'] = { ok: false, error: 'HTTP_502' }; x.trees['rn-pilot/dispatch-001'].paths.push('pilot/STOP'); });
+  const html = renderView('home', { snapshot: s, now: TEST_NOW });
+  assert.match(html, /全域 STOP 啟用中/);
+  assert.match(html, /pilot\/STOP/);
+  assert.ok(!html.includes('全域 STOP：未知'));
+});

@@ -38,6 +38,8 @@ const LEDGER_STATE = { claimed: 'claimed', done: 'completed', rejected: 'rejecte
 const VERB_STATE = { ACK: 'claimed', DONE: 'completed', NACK: 'rejected', BLOCKED: 'blocked', FAILED: 'failed' };
 const DISPATCH_RE = new RegExp(String.raw`^\s*RN-DISPATCH\s*\|\s*(${EVENT_ID})\s*\|\s*([A-Z]+)\s*\|\s*([a-z0-9-]+)\s*\|\s*(${TASK_ID})\s*$`);
 const APPROVAL_RE = /^\s*RN-APPROVAL\s*\|\s*([A-Z0-9][A-Z0-9-]{2,40})\s*\|\s*(REQUESTED|APPROVED|DENIED|WITHDRAWN)\s*\|\s*([A-Z]+)\s*$/;
+const TASK_RE = new RegExp(String.raw`^${TASK_ID}$`);
+const KIND_RE = /^[a-z0-9-]{1,40}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 export const strictIso = (s) => {
@@ -163,7 +165,10 @@ export function buildTasks(src, nowIso) {
   flags.push(...df);
   const board = src.board?.ok && Array.isArray(src.board.comments) ? parseEvents(src.board.comments, { owners: OWNERS }) : null;
   const ledgerOk = validLedger(src);
-  const entries = ledgerOk ? src.ledger.data.entries.filter((e) => e && typeof e === 'object' && /^D-\d{8}-\d{3}$/.test(e.eventId ?? '') && SEATS.includes(e.seat) && LEDGER_STATE[e.result] && strictIso(String(e.at ?? '').replace(/\.\d+Z$/, 'Z')) != null) : [];
+  // Only well-formed scalar fields are accepted: anything else in the ledger never reaches the snapshot.
+  const entries = ledgerOk ? src.ledger.data.entries.filter((e) => e && typeof e === 'object' && typeof e.eventId === 'string' && /^D-\d{8}-\d{3}$/.test(e.eventId)
+    && SEATS.includes(e.seat) && typeof e.result === 'string' && LEDGER_STATE[e.result] && typeof e.at === 'string' && strictIso(e.at.replace(/\.\d+Z$/, 'Z')) != null
+    && (e.taskId == null || (typeof e.taskId === 'string' && TASK_RE.test(e.taskId))) && (e.kind == null || (typeof e.kind === 'string' && KIND_RE.test(e.kind)))) : [];
   if (ledgerOk && entries.length !== src.ledger.data.entries.length) flags.push({ kind: 'LEDGER_ENTRIES_IGNORED', count: src.ledger.data.entries.length - entries.length });
   const events = new Map();
   const ev = (id) => { if (!events.has(id)) events.set(id, { eventId: id, seat: null, taskId: null, kind: null, dispatch: null, ledger: [], receipts: [] }); return events.get(id); };
@@ -213,7 +218,8 @@ export function buildTasks(src, nowIso) {
       if (minutes(e.dispatch.at, nowIso) <= DISPATCH_WINDOW_MIN) { state = 'pending'; note = '已派工，等待接單'; }
       else note = `派工超過 ${DISPATCH_WINDOW_MIN} 分鐘無帳本紀錄（無法再接單）`;
     } else if (lastR) {
-      state = VERB_STATE[lastR.verb]; at = lastR.at; url = lastR.url; note = '僅有看板回執（自述）';
+      // An event is confirmed only by the ledger: a public receipt alone (dispatch source down or missing) is unknown.
+      at = lastR.at; url = lastR.url; note = `看板回執 ${lastR.verb}（自述），帳本沒有此事件紀錄`;
     }
     if (lastR) url = lastR.url;
     // Pairing checks: the public receipt and the ledger must agree.
