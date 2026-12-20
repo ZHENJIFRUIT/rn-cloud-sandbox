@@ -95,6 +95,10 @@ export function atomicWrite({ git, mutate, gate, ledgerPath, message, tries = 4 
     writeFileSync(ledgerPath, `${JSON.stringify(r.ledger, null, 2)}\n`);
     git(['add', ledgerPath]);
     git(['commit', '-q', '-m', message]);
+    // The push is the write that matters: re-check STOP and authorisation immediately before it. A refused gate
+    // leaves only an unpublished local commit, which the next fetch-and-checkout discards.
+    const last = gate();
+    if (!last.ok) return last;
     try { git(['push', '-q', 'origin', `HEAD:${LEDGER_BRANCH}`]); } catch { continue; }
     return { ok: true, code: 0, reason: 'RECORDED', sha: git(['rev-parse', 'HEAD']).trim(), attempt: i, entries: r.ledger.entries.length };
   }

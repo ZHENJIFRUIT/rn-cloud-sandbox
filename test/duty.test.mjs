@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dutyState, decideDuty, recordDuty, quotaOk, checkOutputs, lintPublic, DUTY_MAX_DAYS, TASK_MAX_MIN, DUTY_WRITE_MARGIN_MIN, MIN_REST_REMAINING } from '../dispatch/duty.mjs';
 import { stopState, readGrant, authState, atomicWrite, listFiles, LEDGER_BRANCH } from '../dispatch/dispatch.mjs';
-import { authorizePublish, simulatePublish, APPROVAL_MAX_HOURS } from '../dispatch/publish.mjs';
+import { authorizePublish, simulatePublish, exclusiveConsumer, APPROVAL_MAX_HOURS } from '../dispatch/publish.mjs';
 
 const INBOX = { number: 11, title: '[RN-INBOX] MAYA' };
 const T0 = '2026-03-01T00:00:00Z';
@@ -38,7 +38,7 @@ test('grant fails closed: missing, revoked, expired, not yet active, bad shape, 
   assert.equal(dutyState({ ...GRANT, seat: 'CLAUDE' }, 'CLAUDE', at(1)).reason, 'BAD_DUTY');
   for (const bad of ['BAD', [], { ...GRANT, extra: 1 }, { ...GRANT, approvedBy: 'MAYA' }, { ...GRANT, approval: 'x' }, { ...GRANT, kinds: ['copy-draft'] },
     { ...GRANT, kinds: [] }, { ...GRANT, kinds: ['copy-assets', 'copy-assets'] }, { ...GRANT, dailyTasks: 5 }, { ...GRANT, dailyTasks: 0 },
-    { ...GRANT, expires: T0 }, { ...GRANT, activates: '2026-03-01' }]) {
+    { ...GRANT, expires: T0 }, { ...GRANT, activates: '2026-03-01' }, { ...GRANT, expires: '2026-03-02T25:00:00Z' }, { ...GRANT, activates: '2026-02-30T00:00:00Z' }]) {
     assert.equal(dutyState(bad, 'MAYA', at(1)).reason, 'BAD_DUTY', JSON.stringify(bad));
   }
   const { revoked, ...missing } = GRANT; assert.equal(dutyState(missing, 'MAYA', at(1)).reason, 'BAD_DUTY');
@@ -208,18 +208,35 @@ test('publish approval: bound to hash, platform, account, validity and single us
   assert.equal(authorizePublish(PA, REQ, { now: at(-1), used: [] }).reason, 'NOT_YET_VALID');
   assert.equal(authorizePublish(PA, REQ, { now: at(1), used: ['PA-20260301-001'] }).reason, 'APPROVAL_ALREADY_USED');
   for (const bad of [null, { ...PA, extra: 1 }, { ...PA, approvedBy: 'NOVA' }, { ...PA, singleUse: false }, { ...PA, platform: 'x' }, { ...PA, account: ' ' },
-    { ...PA, expires: at(APPROVAL_MAX_HOURS * 60 + 1) }, { ...PA, contentSha256: 'A'.repeat(64) }]) {
+    { ...PA, expires: at(APPROVAL_MAX_HOURS * 60 + 1) }, { ...PA, contentSha256: 'A'.repeat(64) },
+    { ...PA, expires: '2026-99-99T00:00:00Z' }, { ...PA, issued: '2026-13-01T00:00:00Z' }, { ...PA, expires: '2026-03-01T24:00:00Z' }, { ...PA, issued: '2026-02-29T00:00:00Z' }]) {
     assert.notEqual(authorizePublish(bad, REQ, { now: at(1), used: [] }).ok, true, JSON.stringify(bad));
   }
 });
 
-test('publish simulation: marks the approval used, never authorises twice, notice is public-safe and says SIMULATED', () => {
-  const r = simulatePublish(PA, REQ, { now: at(1), stop: false, used: [] });
-  assert.equal(r.ok, true); assert.equal(r.receipt.mode, 'SIMULATED'); assert.deepEqual(r.used, ['PA-20260301-001']);
+test('publish simulation: marks the approval used first, never authorises twice, notice is public-safe and says SIMULATED', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'pa-')), 'used');
+  const consume = exclusiveConsumer(dir);
+  const r = simulatePublish(PA, REQ, { now: at(1), stop: false, used: [] }, consume);
+  assert.equal(r.ok, true); assert.equal(r.receipt.mode, 'SIMULATED');
   assert.match(r.notice, /SIMULATED/); assert.doesNotMatch(r.notice, /demo_handle/);
-  assert.equal(simulatePublish(PA, REQ, { now: at(2), stop: false, used: r.used }).reason, 'APPROVAL_ALREADY_USED');
+  assert.equal(simulatePublish(PA, REQ, { now: at(2), stop: false, used: [] }, consume).reason, 'APPROVAL_ALREADY_USED', 'the marker wins even if the caller passes an empty used list');
+  assert.equal(simulatePublish({ ...PA, approvalId: 'PA-20260301-002' }, REQ, { now: at(2), stop: false, used: [] }, () => { throw new Error('disk'); }).reason, 'CONSUME_FAILED');
+  assert.equal(simulatePublish({ ...PA, approvalId: 'PA-20260301-003' }, REQ, { now: at(2), stop: true, used: [] }, consume).reason, 'STOP');
   const src = readFileSync(new URL('../dispatch/publish.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /\bfetch\(|https?:\/\/|execFile|spawn\(/, 'the simulator has no network or process calls');
+});
+
+test('publish simulation: 8 concurrent processes with one approval — exactly one receipt (O_EXCL marker)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pac-'));
+  const worker = join(root, 'w.mjs');
+  writeFileSync(worker, `import { simulatePublish, exclusiveConsumer } from ${JSON.stringify(new URL('../dispatch/publish.mjs', import.meta.url).href)};
+process.stdout.write(JSON.stringify(simulatePublish(${JSON.stringify(PA)}, ${JSON.stringify(REQ)}, { now: '${at(1)}', stop: false, used: [] }, exclusiveConsumer(${JSON.stringify(join(root, 'used'))}))));`);
+  const rs = await Promise.all(Array.from({ length: 8 }, () => new Promise((res) => {
+    const p = spawn(process.execPath, [worker]); let o = ''; p.stdout.on('data', (b) => { o += b; }); p.on('close', () => res(JSON.parse(o)));
+  })));
+  assert.equal(rs.filter((r) => r.ok).length, 1, JSON.stringify(rs));
+  assert.ok(rs.filter((r) => !r.ok).every((r) => r.reason === 'APPROVAL_ALREADY_USED'));
 });
 
 // ---- Atomic ledger: real git, a real bare remote, real concurrent processes.
@@ -248,6 +265,12 @@ test('atomic ledger: a stale clone cannot overwrite a newer ledger (push is comp
   const refused = atomicWrite({ git: (a) => git(clones[1], ...a), ledgerPath: join(clones[1], 'dispatch', 'ledger.json'), gate: () => ({ ok: false, code: 3, reason: 'STOP' }), message: 'm',
     mutate: (l) => ({ ok: true, ledger: { entries: [...l.entries, { x: 1 }] } }) });
   assert.equal(refused.reason, 'STOP', 'the gate runs after the decision and before the write');
+  // CODEX R1 P1: STOP raised while committing → the push never happens.
+  let calls = 0; const pushed = [];
+  const lateStop = atomicWrite({ git: (a) => { if (a[0] === 'push') pushed.push(a); return git(clones[1], ...a); }, ledgerPath: join(clones[1], 'dispatch', 'ledger.json'), message: 'm',
+    gate: () => (++calls === 1 ? { ok: true } : { ok: false, code: 3, reason: 'STOP' }), mutate: (l) => ({ ok: true, ledger: { entries: [...l.entries, { x: 2 }] } }) });
+  assert.equal(lateStop.reason, 'STOP'); assert.equal(pushed.length, 0);
+  assert.equal(JSON.parse(git(clones[0], 'show', `origin/${LEDGER_BRANCH}:dispatch/ledger.json`)).entries.length, 1);
 });
 
 test('atomic ledger: 6 concurrent sessions race for one seat — exactly one claim lands, none is lost', async () => {

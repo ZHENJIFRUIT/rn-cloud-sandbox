@@ -23,6 +23,14 @@ export const DUTY_WRITE_MARGIN_MIN = 5;
 export const MIN_REST_REMAINING = 200;
 const GRANT_KEYS = ['seat', 'approvedBy', 'approval', 'activates', 'expires', 'kinds', 'dailyTasks', 'revoked'];
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+// A real UTC instant written in canonical form: the shape matches AND it round-trips (no 2026-02-30 roll-over).
+export function strictIso(v) {
+  if (typeof v !== 'string' || !ISO.test(v)) return false;
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) return false;
+  const [d, f = ''] = v.slice(0, -1).split('.');
+  return new Date(t).toISOString() === `${d}.${f.padEnd(3, '0')}Z`;
+}
 
 export function dutyState(g, seat, now) {
   if (g == null) return { open: false, code: 3, reason: 'NO_DUTY' };
@@ -33,7 +41,7 @@ export function dutyState(g, seat, now) {
   if (g.revoked !== false) return { open: false, code: 3, reason: 'DUTY_REVOKED' };
   const allowed = DUTY_KINDS[seat];
   if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || !/^\d{6,}$/.test(`${g.approval}`)) return bad;
-  if (!ISO.test(`${g.activates}`) || !ISO.test(`${g.expires}`)) return bad;
+  if (!strictIso(g.activates) || !strictIso(g.expires)) return bad;
   const a = Date.parse(g.activates); const e = Date.parse(g.expires); const t = Date.parse(now);
   if (Number.isNaN(a) || Number.isNaN(e) || Number.isNaN(t) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
   if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return bad;
