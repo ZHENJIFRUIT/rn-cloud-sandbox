@@ -23,7 +23,8 @@ Exit codes: 0 ok, 2 usage/read error, 7 catalogue invalid. On any error nothing 
 
 Output: `index.html` (featured + all products, category chips, on-page search), `c/<category>.html`,
 `p/<RS-id>.html` (media, highlights, buy button with the disclosure directly under it, sticky buy bar on phones),
-`disclosure.html`, `404.html`, `robots.txt`, `build-manifest.json` (sha256 of every file).
+`disclosure.html`, `404.html`, `robots.txt`, `static/` (stylesheet, script, icon — never catalogue media),
+`build-manifest.json` (sha256 of every file).
 
 ## Catalogue directory
 

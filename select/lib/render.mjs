@@ -28,9 +28,9 @@ function layout(site, { title, depth, body, desc, current }) {
 ${preview ? '<meta name="robots" content="noindex, nofollow">\n' : ''}<meta name="theme-color" content="#14301f">
 <meta name="description" content="${esc(desc)}">
 <title>${esc(title)}</title>
-<link rel="stylesheet" href="${r}assets/site.css">
-<link rel="icon" href="${r}assets/icon.png">
-<script src="${r}assets/site.js" defer></script>
+<link rel="stylesheet" href="${r}static/site.css">
+<link rel="icon" href="${r}static/icon.png">
+<script src="${r}static/site.js" defer></script>
 </head>
 <body>
 ${preview ? '<div class="preview-bar" role="note">內部預覽・未公開・樣本商品不可購買</div>\n' : ''}<header class="masthead">

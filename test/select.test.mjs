@@ -125,7 +125,7 @@ test('rendering: escaped text, disclosure + CSP on every page, internal type nev
     assert.ok(html.includes('Content-Security-Policy'), path);
     assert.ok(html.includes('noindex'), path);
     assert.ok(!/\b(traffic|conversion|revenue)\b/.test(html), path);
-    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/)?assets\/site\.js")/.test(html), path);
+    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/)?static\/site\.js")/.test(html), path);
     for (const m of html.matchAll(/https?:\/\/[^"'\s<]+/g)) assert.match(m[0], /^https:\/\/shop\.example\/item\/RS-0\d{3}$/, `${path} ${m[0]}`);
   }
   const sample = pages.find((p) => p.path === 'p/RS-0101.html').html;
@@ -228,4 +228,19 @@ test('R1: the previous build survives a failed switch and is replaced only after
   writeOut(out, new Map([['build-manifest.json', Buffer.from('{"v":3}')], ['index.html', Buffer.from('new')]]));
   assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), 'new');
   assert.deepEqual(readdirSync(dirname(out)).sort(), ['site']);
+});
+
+test('R2: catalogue media named like a site file keeps its own bytes; generated files sit outside assets/', () => {
+  const d = writeDemoDir();
+  const c = JSON.parse(readFileSync(join(d, 'catalog.json')));
+  const mine = png(3, 3, () => [1, 2, 3]);
+  for (const n of ['icon', 'site']) writeFileSync(join(d, 'assets', `${n}.png`), mine);
+  c.products[0].image.src = 'assets/icon.png'; c.products[1].image.src = 'assets/site.png';
+  writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  const r = build({ catalogDir: d, mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, true, r.errs?.join());
+  assert.ok(r.files.get('assets/icon.png').equals(mine));
+  assert.ok(!r.files.get('static/icon.png').equals(mine));
+  assert.ok([...r.files.keys()].filter((k) => k.startsWith('assets/')).every((k) => /^assets\/[a-z0-9_-]+\.(png|jpg|jpeg|webp|mp4)$/.test(k)));
+  assert.ok(r.files.get('index.html').toString().includes('href="static/site.css"'));
 });

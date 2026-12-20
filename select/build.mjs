@@ -74,14 +74,19 @@ export function build({ catalogDir, mode, now }) {
     if (a.ok) files.set(rel, a.buf); else errs.push(a.err);
   }
   if (errs.length) return { ok: false, code: 7, errs };
-  for (const { path, html } of renderSite(v.site)) files.set(path, Buffer.from(html));
-  files.set('assets/site.css', readFileSync(join(APP, 'site.css')));
-  files.set('assets/site.js', readFileSync(join(APP, 'site.js')));
-  files.set('assets/icon.png', iconPng(180));
-  files.set('robots.txt', Buffer.from(mode === 'release' ? 'User-agent: *\nAllow: /\n' : 'User-agent: *\nDisallow: /\n'));
+  // Generated files live outside assets/ (catalogue media only), and no file may ever replace another.
+  const generated = [
+    ...renderSite(v.site).map(({ path, html }) => [path, Buffer.from(html)]),
+    ['static/site.css', readFileSync(join(APP, 'site.css'))],
+    ['static/site.js', readFileSync(join(APP, 'site.js'))],
+    ['static/icon.png', iconPng(180)],
+    ['robots.txt', Buffer.from(mode === 'release' ? 'User-agent: *\nAllow: /\n' : 'User-agent: *\nDisallow: /\n')],
+  ];
+  for (const [path, buf] of generated) { if (files.has(path)) return { ok: false, code: 7, errs: [`PATH_COLLISION:${path}`] }; files.set(path, buf); }
   const items = v.site.items;
   const summary = { schema: 'rn-select-build/1', mode, generatedAt: now, listed: items.length, live: items.filter((p) => p.live).length, samples: items.filter((p) => !p.live).length, categories: v.site.categories.length };
   const manifest = { ...summary, files: Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b)).map(([p, b]) => [p, sha(b)])) };
+  if (files.has('build-manifest.json')) return { ok: false, code: 7, errs: ['PATH_COLLISION:build-manifest.json'] };
   files.set('build-manifest.json', Buffer.from(JSON.stringify(manifest, null, 1) + '\n'));
   return { ok: true, code: 0, errs: [], files, summary };
 }
