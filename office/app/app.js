@@ -3,7 +3,7 @@
 // a live read of the public sandbox repository from this browser (unauthenticated, 60 requests/hour per IP).
 // The last good snapshot is kept in localStorage and is always shown labelled as offline/stale, never as current.
 import { renderView, renderNav, VIEWS } from './lib/render.mjs';
-import { project, assertPublicSafe, SCHEMA } from './lib/core.mjs';
+import { project, assertPublicSafe, collectionHealth, SCHEMA } from './lib/core.mjs';
 import { collect } from './lib/github.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
@@ -41,9 +41,12 @@ async function fromSnapshot() {
 async function fromLive() {
   const src = await collect({ repo: REPO });
   st.rate = src.rate;
+  const health = collectionHealth(src);
+  // Nothing usable: a failure, so the last good snapshot stays on screen labelled offline/error.
+  if (!health.any) throw new Error(navigator.onLine === false ? '網路無法連線' : '即時讀取失敗：所有來源都無法讀取');
   const s = project(src, new Date().toISOString());
   assertPublicSafe(s, REPO);
-  return s;
+  return { s, complete: health.all };
 }
 
 async function load(kind) {
@@ -51,11 +54,13 @@ async function load(kind) {
   st.busy = true; draw();
   try {
     let s = kind === 'live' ? null : await fromSnapshot();
+    let complete = true;
     if (s === 'missing') kind = 'live';
-    if (kind === 'live') s = await fromLive();
+    if (kind === 'live') ({ s, complete } = await fromLive());
     st.snapshot = s; st.offline = false; st.loadError = null;
     st.mode = kind === 'live' ? '來源：瀏覽器即時讀取公開 GitHub' : '來源：伺服器快照 snapshot.json';
-    save(s);
+    // A partial live read is shown (its failed sources are flagged) but never replaces the last complete one.
+    if (complete) save(s);
   } catch (e) {
     const last = st.snapshot ?? cached();
     st.snapshot = last; st.offline = true;

@@ -340,3 +340,64 @@ test('strictIso rejects roll-over dates and non-UTC forms', () => {
   assert.equal(strictIso('2026-12-20T08:00:00+08:00'), null);
   assert.ok(strictIso('2026-12-20T08:00:00Z'));
 });
+
+// ---- CODEX R1 (942b076) regressions --------------------------------------------------------------------------
+test('R1 P1: dispatch tree unreadable → authorisation unknown even with a valid grant; UI says STOP unknown, not "STOP wins"', () => {
+  const s = snap((x) => { x.trees['rn-pilot/dispatch-001'] = { ok: false, error: 'NETWORK' }; });
+  const m = seat(s, 'MAYA');
+  assert.equal(m.stop.state, 'unknown');
+  assert.equal(m.auth.state, 'unknown');
+  const html = renderView('team', { snapshot: s, now: TEST_NOW });
+  assert.ok(!html.includes('STOP 優先'));
+  assert.match(html, /STOP 狀態未知/);
+});
+
+test('R1 P2: ledger entry or receipt for another seat/task never completes this event', () => {
+  const s = snap((x) => { for (const e of x.ledger.data.entries) if (e.eventId === 'D-20261220-901') { e.seat = 'CLAUDE'; e.taskId = 'RN-OTHER-999'; } });
+  const t = task(s, 'D-20261220-901');
+  assert.notEqual(t.state, 'completed');
+  assert.ok(s.flags.some((f) => f.kind === 'LEDGER_IDENTITY_CONFLICT'));
+  const r = snap((x) => { x.board.comments.push(cm(2, '2026-12-20T07:55:00Z', '【CLAUDE】\nRN-OTHER-999 | CLAUDE | DONE | event D-20261220-903')); });
+  assert.equal(task(r, 'D-20261220-903').state, 'pending');
+  assert.ok(r.flags.some((f) => f.kind === 'RECEIPT_IDENTITY_CONFLICT' && f.eventId === 'D-20261220-903'));
+  // The event-only NACK form stays supported.
+  assert.equal(task(snap(), 'D-20261220-902').state, 'rejected');
+});
+
+test('R1 P2: a malformed grant contributes only validated scalars to the snapshot', () => {
+  const s = snap((x) => { x.grants.MAYA.grant.expires = { copy: 'secret business text', card: '4111 1111 1111 1111' }; x.grants.MAYA.grant.approval = { x: 1 }; });
+  const m = seat(s, 'MAYA');
+  assert.equal(m.auth.reason, 'BAD_GRANT');
+  assert.deepEqual(m.auth.grant, { approval: null, activates: '2026-12-20T00:00:00Z', expires: null });
+  assert.ok(!JSON.stringify(s).includes('secret business text'));
+  assert.ok(!JSON.stringify(s).includes('4111'));
+});
+
+test('R1 P2: collection health — nothing usable is a failure; partial is usable but not complete', async () => {
+  const { collectionHealth } = await import('../office/app/lib/core.mjs');
+  const net = await collect({ repo: 'o/r', fetchImpl: async () => { throw new TypeError('Failed to fetch'); } });
+  assert.deepEqual(collectionHealth(net), { any: false, all: false });
+  const part = testSources(); part.inboxes = { ok: false, error: 'HTTP_500' };
+  assert.deepEqual(collectionHealth(part), { any: true, all: false });
+  assert.deepEqual(collectionHealth(testSources()), { any: true, all: true });
+  const app = readFileSync(new URL('../office/app/app.js', import.meta.url), 'utf8');
+  assert.match(app, /if \(!health\.any\) throw/);
+  assert.match(app, /if \(complete\) save\(s\)/);
+});
+
+test('R1 P2: malformed tree entries make the source unavailable instead of hiding a STOP', async () => {
+  const bad = stubFetch([[/branches\//, () => branch('1', 'a')], [/trees\//, () => res(200, { truncated: false, tree: [{ path: 'intake/STOP', sha: '0'.repeat(40) }] })]]);
+  const src = await collect({ repo: 'o/r', fetchImpl: bad });
+  assert.equal(src.trees['rn-pilot/intake-001'].error, 'INVALID_PAYLOAD');
+  const noFlag = stubFetch([[/branches\//, () => branch('1', 'a')], [/trees\//, () => res(200, { tree: [] })]]);
+  assert.equal((await collect({ repo: 'o/r', fetchImpl: noFlag })).trees['rn-pilot/intake-001'].error, 'INVALID_PAYLOAD');
+});
+
+test('R1 P2: an invalid ledger structure is reported as an unavailable source, not 正常', async () => {
+  const f = stubFetch([[/branches\/rn-pilot%2Fdispatch-001/, () => branch('2', 'b')], [/trees\/b{40}/, () => tree(['dispatch/ledger.json'])], [/blobs\//, () => blob({ entries: 'nope' })]]);
+  const src = await collect({ repo: 'o/r', fetchImpl: f });
+  assert.equal(src.ledger.error, 'INVALID_PAYLOAD');
+  const s = snap((x) => { x.ledger.data = { entries: 'nope' }; });
+  assert.equal(s.sources.find((y) => y.id === 'ledger').error, 'INVALID_PAYLOAD');
+  assert.ok(s.owner.next.some((n) => n.text.includes('派工帳本')));
+});

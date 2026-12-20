@@ -54,8 +54,11 @@ async function readTree(client, repo, branch, now) {
   const tree = b?.commit?.commit?.tree?.sha;
   if (!/^[0-9a-f]{40}$/.test(commit ?? '') || !/^[0-9a-f]{40}$/.test(tree ?? '')) throw new FetchError('INVALID_PAYLOAD');
   const t = await client.get(`repos/${repo}/git/trees/${tree}?recursive=1`);
-  if (!t || !Array.isArray(t.tree)) throw new FetchError('INVALID_PAYLOAD');
+  if (!t || !Array.isArray(t.tree) || typeof t.truncated !== 'boolean') throw new FetchError('INVALID_PAYLOAD');
   if (t.truncated) throw new FetchError('TRUNCATED');
+  // Every entry must be well formed; a malformed listing must not look like "no STOP file".
+  const okEntry = (x) => x && typeof x.path === 'string' && x.path !== '' && ['blob', 'tree', 'commit'].includes(x.type) && /^[0-9a-f]{40}$/.test(x.sha ?? '');
+  if (!t.tree.every(okEntry)) throw new FetchError('INVALID_PAYLOAD');
   const blobs = Object.fromEntries(t.tree.filter((x) => x.type === 'blob').map((x) => [x.path, x.sha]));
   return { ok: true, fetchedAt: now(), commit, paths: Object.keys(blobs), blobs };
 }
@@ -87,14 +90,22 @@ export async function collect({ repo, fetchImpl, token = null, now = () => new D
   }
   const lt = src.trees[LEDGER_BRANCH];
   if (lt.ok && lt.blobs['dispatch/ledger.json']) {
-    try { src.ledger = { ok: true, fetchedAt: now(), commit: lt.commit, data: await readJsonBlob(client, repo, lt.blobs['dispatch/ledger.json']) }; } catch (e) { src.ledger = fail(e); }
+    try {
+      const data = await readJsonBlob(client, repo, lt.blobs['dispatch/ledger.json']);
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.entries)) throw new FetchError('INVALID_PAYLOAD');
+      src.ledger = { ok: true, fetchedAt: now(), commit: lt.commit, data };
+    } catch (e) { src.ledger = fail(e); }
   } else src.ledger = lt.ok ? { ok: false, error: 'NOT_FOUND' } : { ok: false, error: lt.error };
   const ct = src.trees[CANON_BRANCH];
   if (ct.ok) {
     for (const seat of SEATS) {
       const sha = ct.blobs[`duty/${seat}.json`];
       if (!sha) continue;
-      try { src.grants[seat] = { ok: true, grant: await readJsonBlob(client, repo, sha) }; } catch (e) { src.grants[seat] = fail(e); }
+      try {
+        const grant = await readJsonBlob(client, repo, sha);
+        if (!grant || typeof grant !== 'object' || Array.isArray(grant)) throw new FetchError('INVALID_PAYLOAD');
+        src.grants[seat] = { ok: true, grant };
+      } catch (e) { src.grants[seat] = fail(e); }
     }
   }
   // Blob maps are only needed above; keep the source object small.

@@ -93,13 +93,19 @@ export function stopState(src, seat) {
 
 export function authState(src, seat, nowIso) {
   if (!ROUTES[seat].guarded) return { state: 'not_applicable', reason: 'NO_GUARDED_ROUTE' };
-  if (!okTree(src, CANON_BRANCH)) return { state: 'unknown', reason: 'SOURCE_UNAVAILABLE' };
+  // The guard reads STOP and grants from both branches; without both, no verdict is given (never 'authorized').
+  if (!okTree(src, CANON_BRANCH) || !okTree(src, LEDGER_BRANCH)) return { state: 'unknown', reason: 'SOURCE_UNAVAILABLE' };
   const paths = new Set(src.trees[CANON_BRANCH].paths);
   if (paths.has(`duty/${seat}.json`)) {
     const g = src.grants?.[seat];
     if (!g || g.ok !== true) return { state: 'unknown', reason: 'GRANT_UNREADABLE' };
     const st = grantState(g.grant, seat, nowIso);
-    const view = g.grant && typeof g.grant === 'object' ? { approval: String(g.grant.approval ?? ''), activates: g.grant.activates ?? null, expires: g.grant.expires ?? null } : null;
+    // Only validated scalars leave this function: a malformed grant must not carry arbitrary content to the snapshot.
+    const gg = g.grant && typeof g.grant === 'object' && !Array.isArray(g.grant) ? g.grant : {};
+    const okA = strictIso(gg.activates) != null;
+    const okE = strictIso(gg.expires) != null;
+    const okP = typeof gg.approval === 'string' || typeof gg.approval === 'number' ? /^\d{6,}$/.test(String(gg.approval)) : false;
+    const view = okA || okE || okP ? { approval: okP ? String(gg.approval) : null, activates: okA ? gg.activates : null, expires: okE ? gg.expires : null } : null;
     return st.open ? { state: 'authorized', mode: 'duty', reason: st.reason, grant: view } : { state: 'not_authorized', mode: 'duty', reason: st.reason, grant: view };
   }
   // No grant: the guard falls back to the test window, which is evaluated only by the guard itself.
@@ -168,6 +174,8 @@ export function buildTasks(src, nowIso) {
   }
   for (const x of entries) {
     const e = ev(x.eventId);
+    // An entry must describe the same seat and (when it names one) the same task as the event it joins.
+    if ((e.seat && x.seat !== e.seat) || (e.taskId && x.taskId && x.taskId !== e.taskId)) { flags.push({ kind: 'LEDGER_IDENTITY_CONFLICT', eventId: x.eventId }); continue; }
     e.seat ??= x.seat; e.taskId ??= x.taskId ?? null; e.kind ??= x.kind ?? null;
     const dup = e.ledger.some((y) => y.result === x.result && y.at === x.at);
     if (!dup) e.ledger.push({ result: x.result, at: x.at, seat: x.seat });
@@ -178,7 +186,13 @@ export function buildTasks(src, nowIso) {
     if (!r.consistent) continue;
     const evId = /^D-\d{8}-\d{3}$/.test(r.task) ? r.task : (/\bevent (D-\d{8}-\d{3})\b/.exec(r.line) ?? [])[1];
     const rec = { verb: r.verb, at: r.at, url: r.url, identity: r.identity, seat: r.seat };
-    if (evId && events.has(evId)) { events.get(evId).receipts.push(rec); continue; }
+    if (evId && events.has(evId)) {
+      const e = events.get(evId);
+      // Same seat, and either the line names the event itself (NACK of a refused dispatch) or the event's task.
+      const sameTask = r.task === evId || !e.taskId || r.task === e.taskId;
+      if (r.seat !== e.seat || !sameTask) { flags.push({ kind: 'RECEIPT_IDENTITY_CONFLICT', eventId: evId, url: r.url }); continue; }
+      e.receipts.push(rec); continue;
+    }
     if (evId) { const e = ev(evId); e.seat ??= r.seat; e.receipts.push(rec); continue; }
     const key = `${r.task}|${r.seat}`;
     if (!boardOnly.has(key)) boardOnly.set(key, { taskId: r.task, seat: r.seat, receipts: [] });
@@ -224,13 +238,21 @@ export function buildTasks(src, nowIso) {
   return { tasks, flags, board, ledgerOk };
 }
 
+// Whether a collection produced anything usable, and whether every source succeeded (app.js keeps the last good
+// snapshot unless a new one is complete; a collection with no usable source is a failure, not "fresh" data).
+export function collectionHealth(src) {
+  const parts = [src?.board, src?.inboxes, src?.ledger, src?.trees?.[CANON_BRANCH], src?.trees?.[LEDGER_BRANCH]];
+  const ok = parts.map((x) => x?.ok === true);
+  return { any: ok.some(Boolean), all: ok.every(Boolean) && validLedger(src) };
+}
+
 function sourceList(src) {
   const s = [];
   const push = (id, label, x, url) => s.push({ id, label, ok: x?.ok === true, fetchedAt: x?.fetchedAt ?? null, error: x?.ok === true ? null : (x?.error ?? 'NOT_COLLECTED'), url, commit: x?.commit ?? null });
   const repo = `https://github.com/${src.repo}`;
   push('board', '任務看板 issue #2', src.board, `${repo}/issues/2`);
   push('inboxes', '派工收件匣 [RN-INBOX]', src.inboxes, `${repo}/issues?q=%5BRN-INBOX%5D`);
-  push('ledger', `派工帳本 ${LEDGER_BRANCH}`, src.ledger, `${repo}/blob/${LEDGER_BRANCH}/dispatch/ledger.json`);
+  push('ledger', `派工帳本 ${LEDGER_BRANCH}`, src.ledger?.ok && !validLedger(src) ? { ok: false, error: 'INVALID_PAYLOAD' } : src.ledger, `${repo}/blob/${LEDGER_BRANCH}/dispatch/ledger.json`);
   push('canon', `STOP／授權 ${CANON_BRANCH}`, src.trees?.[CANON_BRANCH], `${repo}/tree/${CANON_BRANCH}`);
   push('tree', `STOP ${LEDGER_BRANCH}`, src.trees?.[LEDGER_BRANCH], `${repo}/tree/${LEDGER_BRANCH}`);
   s.push({ id: 'private', label: '私有業務資料（選品、收益）', ok: false, fetchedAt: null, error: 'NOT_CONNECTED', url: null, commit: null });

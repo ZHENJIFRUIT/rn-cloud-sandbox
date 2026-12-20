@@ -90,7 +90,7 @@ function team(s) {
 <dl>
 <dt>工作狀態</dt><dd>${badge(w.state, WORK[w.state])} ${w.taskId || w.eventId ? link(w.url, [w.taskId, w.eventId].filter(Boolean).join('｜'), r) : ''}${w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ''}${m.open > 1 ? `<br>進行中／待接單共 ${m.open} 筆` : ''}</dd>
 <dt>STOP</dt><dd>${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}${m.stop.files.length ? `<br><span class="muted">${esc(m.stop.files.map((f) => f.path).join('、'))}</span>` : ''}</dd>
-<dt>授權</dt><dd>${badge(m.auth.state === 'authorized' ? 'ok' : m.auth.state === 'not_applicable' ? 'na' : m.auth.state === 'unknown' ? 'unknown' : 'stop', AUTH[m.auth.state])} ${esc(REASON[m.auth.reason] ?? m.auth.reason ?? '')}${g ? `<br><span class="muted">${esc(taipei(g.activates))} 至 ${esc(taipei(g.expires))}（台北），批准 ${esc(g.approval)}</span>` : ''}${m.stop.state !== 'clear' && m.auth.state === 'authorized' ? '<br><strong>STOP 優先：目前不會執行</strong>' : ''}</dd>
+<dt>授權</dt><dd>${badge(m.auth.state === 'authorized' ? 'ok' : m.auth.state === 'not_applicable' ? 'na' : m.auth.state === 'unknown' ? 'unknown' : 'stop', AUTH[m.auth.state])} ${esc(REASON[m.auth.reason] ?? m.auth.reason ?? '')}${g ? `<br><span class="muted">${esc(taipei(g.activates))} 至 ${esc(taipei(g.expires))}（台北），批准 ${esc(g.approval)}</span>` : ''}${m.stop.state.startsWith('stopped') && m.auth.state === 'authorized' ? '<br><strong>STOP 優先：目前不會執行</strong>' : ''}${m.stop.state === 'unknown' ? '<br><strong>STOP 狀態未知：無法確認是否可執行</strong>' : ''}</dd>
 <dt>最後活動</dt><dd>${act}</dd>
 <dt>喚醒方式</dt><dd>${esc(m.route.label)}${m.route.mode === 'wake' ? '<br><span class="muted">事件喚醒的角色沒有心跳不代表離線</span>' : ''}</dd>
 </dl></section>`;
