@@ -43,6 +43,18 @@
       "kind": "copy-draft",
       "session": "unknown",
       "note": "drafts pushed maya/D-20261219-004"
+    },
+    {
+      "at": "2026-12-20T04:04:33.864Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "7880100416",
+      "session": "unknown",
+      "note": "KIND_NOT_ALLOWED_FOR_SEAT",
+      "result": "rejected",
+      "commentId": 7880179801,
+      "eventId": "D-20261220-001",
+      "taskId": null
     }
   ]
 }
