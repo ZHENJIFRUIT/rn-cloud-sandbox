@@ -244,3 +244,23 @@ test('R2: catalogue media named like a site file keeps its own bytes; generated 
   assert.ok([...r.files.keys()].filter((k) => k.startsWith('assets/')).every((k) => /^assets\/[a-z0-9_-]+\.(png|jpg|jpeg|webp|mp4)$/.test(k)));
   assert.ok(r.files.get('index.html').toString().includes('href="static/site.css"'));
 });
+
+test('R3: preview server answers a missing page with 404 and keeps serving', async () => {
+  const site = join(tmp(), 'site');
+  writeOut(site, new Map([['build-manifest.json', Buffer.from('{}')], ['index.html', Buffer.from('home')], ['404.html', Buffer.from('nf')]]));
+  const { spawn } = await import('node:child_process');
+  const port = 18790 + Math.floor(Math.random() * 500);
+  const proc = spawn('node', [join(ROOT, 'select', 'scripts', 'serve.mjs'), site, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((r) => proc.stdout.once('data', r));
+    const miss = await fetch(`http://127.0.0.1:${port}/p/missing.html`);
+    assert.equal(miss.status, 404);
+    assert.equal(await miss.text(), 'nf');
+    const bad = await fetch(`http://127.0.0.1:${port}/../etc/passwd`);
+    assert.equal(bad.status, 404);
+    const home = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(home.status, 200);
+    assert.equal(await home.text(), 'home');
+    assert.equal(proc.exitCode, null);
+  } finally { proc.kill(); }
+});
