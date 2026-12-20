@@ -28,13 +28,27 @@ grant (if present, must be open) else window. Unreadable canonical file = STOP.
    CLAUDE also has no window, so it is stopped twice).
 2. CLAUDE: replace the MAYA inbox routine prompt with dispatch/ROUTINE-MAYA-DUTY.md (routine stays as it is now:
    enabled, no connectors; the global STOP still blocks it).
-3. CLAUDE: create `duty/MAYA.json` on rn-pilot/intake-001 with `activates` = that moment, `expires` = +7 days,
-   `approval` = NOVA's approval comment id, `dailyTasks` 4, `revoked` false.
+3. CLAUDE: keep `duty/MAYA.json` on rn-pilot/intake-001 as a NOT-active placeholder (future `activates`) until
+   NOVA's final go-live; only then rewrite it with `activates` = go-live T, `expires` = T + 7 days, `approval` =
+   NOVA's go-live comment id, immediately before the Owner deletes `intake/STOP` (NOVA 7879891268: waiting for
+   checks must not consume the 7 days).
 4. CLAUDE: remove dispatch/STOP, intake/STOP, pilot/STOP on rn-pilot/dispatch-001 and add dispatch/STOP-CLAUDE.
 5. Owner (web UI): delete `intake/STOP` on rn-pilot/intake-001 — the only Owner step.
 6. NOVA: negative tests first — (a) a `copy-draft` dispatch on #11 → NACK KIND_NOT_ALLOWED_FOR_SEAT;
    (b) any dispatch on #10 → no reaction (seat STOP + no window). Then the positive test: RN-SH-0001-MKT-001
    as `marketing-plan` with `ref-comment: 7878245548`.
+
+## Routine tool configuration (NOVA 7879739720, 7879891268)
+
+The exact tool lists of the MAYA routine are recorded in dispatch/ROUTINE-MAYA-TOOLS.json; test/duty.test.mjs
+checks the file. Measured in the cloud (one-shot read-only probes, no writes):
+- `allowed_tools` is only an auto-approve list, not a whitelist: before the block a session still had Bash,
+  Write, Agent, CronCreate, PushNotification, Monitor and the repo/PR-subscription tools.
+- `disallowed_tools` does remove tools: after the block the session has Bash, Read, Glob, Grep, Write, Edit,
+  ToolSearch and the deferred WebSearch/WebFetch only; a ToolSearch for the blocked names returns nothing.
+- WebSearch works. WebFetch reaches only hosts on the environment network allowlist (code.claude.com worked;
+  example.com, en.wikipedia.org, shopee.tw, facebook.com, support.google.com, docs.github.com did not). Widening
+  that list is an environment setting shared with other routines and is not done.
 
 ## Rollback (any one is enough; fastest first)
 

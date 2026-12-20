@@ -297,3 +297,16 @@ process.stdout.write(JSON.stringify(r));`);
   const ledger = JSON.parse(readFileSync(join(check, 'dispatch', 'ledger.json'), 'utf8'));
   assert.equal(ledger.entries.filter((e) => e.result === 'claimed').length, 1);
 });
+
+test('MAYA routine tool config: web tools allowed, schedule/agent/notify/subscribe tools blocked, no overlap', async () => {
+  const { readFileSync } = await import('node:fs');
+  const cfg = JSON.parse(readFileSync(new URL('../dispatch/ROUTINE-MAYA-TOOLS.json', import.meta.url), 'utf8'));
+  const allowed = new Set(cfg.allowed_tools);
+  const blocked = new Set(cfg.disallowed_tools);
+  for (const t of ['WebSearch', 'WebFetch', 'Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep']) assert.ok(allowed.has(t), t);
+  for (const t of ['Agent', 'CronCreate', 'CronDelete', 'PushNotification', 'Monitor', 'ScheduleWakeup', 'SendMessage',
+    'mcp__claude-code-remote__add_repo', 'mcp__claude-code-remote__subscribe_pr_activity']) assert.ok(blocked.has(t), t);
+  for (const t of cfg.required_tools) assert.ok(!blocked.has(t), `required tool blocked: ${t}`);
+  for (const t of allowed) assert.ok(!blocked.has(t), `in both lists: ${t}`);
+  assert.deepEqual(cfg.mcp_connections, []);
+});

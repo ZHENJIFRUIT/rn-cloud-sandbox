@@ -1,0 +1,27 @@
+{
+  "routine": "trig_01CPtXAFAbUrM8jjDpMopoUQ",
+  "approval": "NOVA 7879739720 (web tools), 7879891268 (tool block)",
+  "allowed_tools": ["Bash", "Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch"],
+  "disallowed_tools": [
+    "Agent", "Artifact", "ArtifactComments", "ArtifactData",
+    "CronCreate", "CronDelete", "CronList", "PushNotification", "Monitor", "ScheduleWakeup",
+    "SendMessage", "ListAgents", "ReadNotifications", "SendUserFile", "ShowOnboardingRolePicker",
+    "Skill", "Workflow", "EnterWorktree", "ExitWorktree", "NotebookEdit",
+    "TaskCreate", "TaskGet", "TaskList", "TaskStop", "TaskUpdate", "McpTaskCheck", "McpTaskResumePolling",
+    "ListConnectors", "ListPlugins", "ListSkills", "SavePlugin", "SearchMcpRegistry", "SearchPlugins",
+    "SearchSkills", "SuggestConnectors", "SuggestPluginInstall", "SuggestSkills", "ReportFindings",
+    "mcp__claude-code-remote__add_repo", "mcp__claude-code-remote__subscribe_pr_activity",
+    "mcp__claude-code-remote__unsubscribe_pr_activity"
+  ],
+  "required_tools": ["Bash", "Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch", "ToolSearch"],
+  "mcp_connections": [],
+  "model": "claude-sonnet-5-5",
+  "environment": "env_01RedC4ebmG6zE6Rb23beXBH",
+  "sources": ["ZHENJIFRUIT/rn-cloud-sandbox", "ZHENJIFRUIT/rn-assets-private"],
+  "evidence": {
+    "before_block": "cse_015a1nFkojv6SCU2wqHdJ18t: allowed_tools [WebSearch, WebFetch] only, yet the session listed Bash, Write, Agent, CronCreate, PushNotification, Monitor, add_repo, subscribe_pr_activity ...",
+    "after_block": "cse_015a1nFmt6dXvsRsNmqf8Mz2 and cse_015a1nFnkWFiLLHYbi6YFDAq: tools = Bash, Edit, Glob, Grep, Read, ToolSearch, Write + deferred WebSearch, WebFetch; ToolSearch for the blocked names returned none",
+    "required_ok": "cse_015a1nFmzPu4DKfoXWgaFBEP: Bash, Read, Glob, Grep, WebSearch OK; stop --seat MAYA exit 3 (canonical intake/STOP)",
+    "network": "WebFetch reached code.claude.com only; example.com, en.wikipedia.org, shopee.tw, www.facebook.com, support.google.com, docs.github.com fail with getaddrinfo ENOTFOUND (environment network allowlist)"
+  }
+}
