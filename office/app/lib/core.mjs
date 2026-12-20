@@ -21,6 +21,9 @@ export const DISPATCH_WINDOW_MIN = 30; // the guard refuses dispatches older tha
 export const TASK_MAX_MIN = 60;        // duty task budget (duty.mjs TASK_MAX_MIN)
 export const DUTY_MAX_DAYS = 7;
 export const DUTY_WRITE_MARGIN_MIN = 5;
+// Mirrors dispatch/duty.mjs DUTY_KINDS / DUTY_DAILY_TASKS: a seat without an entry can never hold a duty grant.
+export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis'] };
+export const DUTY_DAILY_TASKS = { MAYA: 4 };
 export const EXPIRY_WARN_H = 24;
 export const BOARD_ACK_OPEN_H = 24;  // a board-only ACK (no ledger) older than this without a closing receipt is not "in progress"
 export const RN_SELECT_TARGET = 100;
@@ -63,13 +66,17 @@ export function grantState(g, seat, nowIso) {
   const keys = Object.keys(g);
   if (keys.length !== GRANT_KEYS.length || !GRANT_KEYS.every((k) => keys.includes(k))) return { open: false, reason: 'BAD_GRANT' };
   if (g.revoked !== false) return { open: false, reason: 'REVOKED' };
-  if (g.seat !== seat || g.approvedBy !== 'NOVA' || !/^\d{6,}$/.test(String(g.approval))) return { open: false, reason: 'BAD_GRANT' };
+  const allowed = DUTY_KINDS[seat];
+  const approvalOk = (typeof g.approval === 'string' || typeof g.approval === 'number') && /^\d{6,}$/.test(String(g.approval));
+  if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || !approvalOk) return { open: false, reason: 'BAD_GRANT' };
+  if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => typeof k === 'string' && allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return { open: false, reason: 'BAD_GRANT' };
+  if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > DUTY_DAILY_TASKS[seat]) return { open: false, reason: 'BAD_GRANT' };
   const a = strictIso(g.activates);
   const e = strictIso(g.expires);
   if (a == null || e == null || !(e > a) || e - a > DUTY_MAX_DAYS * 86400_000) return { open: false, reason: 'BAD_GRANT' };
   if (!Number.isFinite(now)) return { open: false, reason: 'BAD_CLOCK' };
   if (now < a) return { open: false, reason: 'NOT_YET_ACTIVE' };
-  if (now > e - DUTY_WRITE_MARGIN_MIN * 60000) return { open: false, reason: 'EXPIRED' };
+  if (now >= e - DUTY_WRITE_MARGIN_MIN * 60000) return { open: false, reason: 'EXPIRED' };
   return { open: true, reason: 'OPEN' };
 }
 

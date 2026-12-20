@@ -426,3 +426,17 @@ test('R2 P2: an observed global STOP is shown on Home even if the other tree is 
   assert.match(html, /pilot\/STOP/);
   assert.ok(!html.includes('全域 STOP：未知'));
 });
+
+// ---- CODEX R3 (1873ea9) regression -----------------------------------------------------------------------------
+test('R3 P2: malformed kinds, dailyTasks or a non-scalar approval never authorise (parity with duty.mjs)', () => {
+  const at = '2026-12-21T00:00:00Z';
+  for (const bad of [{ kinds: null }, { kinds: [] }, { kinds: ['marketing-plan', 'marketing-plan'] }, { kinds: ['publish'] }, { kinds: [1] },
+    { dailyTasks: { invalid: true } }, { dailyTasks: 0 }, { dailyTasks: 5 }, { dailyTasks: 2.5 }, { approval: ['9000000001'] }, { approval: { x: 1 } }]) {
+    assert.equal(grantState({ ...GRANT(), ...bad }, 'MAYA', at).reason, 'BAD_GRANT', JSON.stringify(bad));
+  }
+  assert.equal(grantState({ ...GRANT(), approval: 9000000001 }, 'MAYA', at).open, true);
+  assert.equal(grantState({ ...GRANT(), seat: 'DOT' }, 'DOT', at).reason, 'BAD_GRANT'); // no duty kinds for DOT
+  assert.equal(grantState(GRANT(), 'MAYA', '2026-12-26T23:55:00Z').reason, 'EXPIRED'); // boundary matches the guard (>=)
+  const s = snap((x) => { x.grants.MAYA.grant.kinds = null; });
+  assert.equal(seat(s, 'MAYA').auth.state, 'not_authorized');
+});
