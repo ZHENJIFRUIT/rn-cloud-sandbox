@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { validate, linkOk, checkPolicy, textOk, VERIFY_MAX_DAYS } from '../select/lib/catalog.mjs';
 import { renderSite, esc } from '../select/lib/render.mjs';
 import { build, writeOut, checkAsset } from '../select/build.mjs';
+import { renameSync, rmSync, cpSync } from 'node:fs';
 import { demoCatalog, writeDemo, DEMO_POLICY, DEMO_NOW } from '../select/fixtures/make-demo.mjs';
 import { png } from '../select/lib/png.mjs';
 
@@ -202,4 +203,29 @@ test('100 products render quickly', () => {
   const r = v(demoCatalog());
   renderSite(r.site);
   assert.ok(performance.now() - t < 1500);
+});
+
+test('R1: a symlinked assets folder is refused (outside files cannot enter through it)', () => {
+  const d = writeDemoDir();
+  const outside = tmp();
+  cpSync(join(d, 'assets'), outside, { recursive: true });
+  rmSync(join(d, 'assets'), { recursive: true });
+  symlinkSync(outside, join(d, 'assets'));
+  assert.equal(checkAsset(d, 'assets/rs-0001.png', 'image').err, 'ASSETS_DIR');
+  const r = build({ catalogDir: d, mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, false);
+  assert.ok(r.errs.every((e) => e === 'ASSETS_DIR'));
+});
+
+test('R1: the previous build survives a failed switch and is replaced only after the new one is in place', () => {
+  const out = join(tmp(), 'site');
+  writeOut(out, new Map([['build-manifest.json', Buffer.from('{"v":1}')], ['index.html', Buffer.from('old')]]));
+  let calls = 0;
+  const failSecond = (a, b) => { calls++; if (calls === 2) throw new Error('EIO'); renameSync(a, b); };
+  assert.throws(() => writeOut(out, new Map([['build-manifest.json', Buffer.from('{"v":2}')], ['index.html', Buffer.from('new')]]), { rename: failSecond }), /OUT_SWITCH_FAILED/);
+  assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), 'old');
+  assert.deepEqual(readdirSync(dirname(out)).sort(), ['site']);
+  writeOut(out, new Map([['build-manifest.json', Buffer.from('{"v":3}')], ['index.html', Buffer.from('new')]]));
+  assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), 'new');
+  assert.deepEqual(readdirSync(dirname(out)).sort(), ['site']);
 });

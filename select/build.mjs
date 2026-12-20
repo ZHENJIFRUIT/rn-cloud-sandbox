@@ -4,7 +4,8 @@
 //   node select/build.mjs --catalog <dir> --out <dir> --mode preview|release [--now ISO]
 //   node select/build.mjs --catalog <dir> --check [--mode …]      → validate only, print a summary (for MAYA/NOVA)
 // Exit: 0 ok, 2 usage/read error, 7 catalog invalid (nothing written; an existing output is left untouched).
-// The output folder is replaced atomically, and only if it is empty or an earlier RN SELECT build.
+// The output folder is switched by rename (previous build kept until the new one is in place), and only if it is
+// empty or an earlier RN SELECT build.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, realpathSync, renameSync, rmSync, readdirSync, copyFileSync } from 'node:fs';
 import { join, dirname, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -24,8 +25,18 @@ const MAGIC = {
 MAGIC.jpeg = MAGIC.jpg;
 
 // Every referenced asset must be a regular file (no symlink) inside <catalog>/assets, within size, with the right magic.
+// The assets folder itself must be a real directory directly inside the catalogue (a symlinked folder would make
+// an outside directory the boundary).
+export function assetsBase(catalogDir) {
+  const dir = join(catalogDir, 'assets');
+  let st; try { st = lstatSync(dir); } catch { return null; }
+  if (!st.isDirectory()) return null;
+  const base = realpathSync(dir);
+  return base === join(realpathSync(catalogDir), 'assets') ? base : null;
+}
 export function checkAsset(catalogDir, rel, kind) {
-  const base = realpathSync(join(catalogDir, 'assets'));
+  const base = assetsBase(catalogDir);
+  if (!base) return { ok: false, err: 'ASSETS_DIR' };
   const p = join(catalogDir, rel);
   let st; try { st = lstatSync(p); } catch { return { ok: false, err: `ASSET_MISSING:${rel}` }; }
   if (!st.isFile()) return { ok: false, err: `ASSET_NOT_FILE:${rel}` };
@@ -75,17 +86,30 @@ export function build({ catalogDir, mode, now }) {
   return { ok: true, code: 0, errs: [], files, summary };
 }
 
-export function writeOut(out, files) {
+// The new site is staged in full next to the output, then switched in by rename. The previous build is moved aside
+// (not deleted) first, restored if the switch fails, and removed only once the new build is in place.
+export function writeOut(out, files, { rename = renameSync } = {}) {
   const dest = resolve(out);
-  if (existsSync(dest)) {
+  const had = existsSync(dest);
+  if (had) {
+    if (!lstatSync(dest).isDirectory()) throw new Error('OUT_NOT_A_BUILD');
     const entries = readdirSync(dest);
     if (entries.length && !entries.includes('build-manifest.json')) throw new Error('OUT_NOT_A_BUILD');
   }
   const tmp = `${dest}.tmp-${process.pid}`;
+  const old = `${dest}.old-${process.pid}`;
   rmSync(tmp, { recursive: true, force: true });
-  for (const [p, b] of files) { const f = join(tmp, p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); }
-  if (existsSync(dest)) rmSync(dest, { recursive: true });
-  renameSync(tmp, dest);
+  rmSync(old, { recursive: true, force: true });
+  try {
+    for (const [p, b] of files) { const f = join(tmp, p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); }
+  } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
+  if (had) rename(dest, old);
+  try { rename(tmp, dest); } catch (e) {
+    if (had) renameSync(old, dest);
+    rmSync(tmp, { recursive: true, force: true });
+    throw new Error('OUT_SWITCH_FAILED');
+  }
+  if (had) rmSync(old, { recursive: true, force: true });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
