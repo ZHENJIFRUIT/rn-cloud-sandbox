@@ -125,7 +125,7 @@ test('rendering: escaped text, disclosure + CSP on every page, internal type nev
     assert.ok(html.includes('Content-Security-Policy'), path);
     assert.ok(html.includes('noindex'), path);
     assert.ok(!/\b(traffic|conversion|revenue)\b/.test(html), path);
-    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/)?static\/site\.js")/.test(html), path);
+    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/|\/)?static\/site\.js")/.test(html), path);
     for (const m of html.matchAll(/https?:\/\/[^"'\s<]+/g)) assert.match(m[0], /^https:\/\/shop\.example\/item\/RS-0\d{3}$/, `${path} ${m[0]}`);
   }
   const sample = pages.find((p) => p.path === 'p/RS-0101.html').html;
@@ -263,4 +263,18 @@ test('R3: preview server answers a missing page with 404 and keeps serving', asy
     assert.equal(await home.text(), 'home');
     assert.equal(proc.exitCode, null);
   } finally { proc.kill(); }
+});
+
+test('R4: the 404 page links from the deployment root, so it works at any URL', () => {
+  for (const basePath of ['/', '/rn-select/']) {
+    const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW, basePath });
+    assert.equal(r.ok, true, r.errs?.join());
+    const nf = r.files.get('404.html').toString();
+    for (const ref of ['static/site.css', 'static/site.js', 'static/icon.png', 'index.html', 'disclosure.html']) assert.ok(nf.includes(`"${basePath}${ref}"`), `${basePath} ${ref}`);
+    assert.ok(!/(href|src)="(?!\/|https:)/.test(nf));
+    assert.ok(r.files.get('p/RS-0001.html').toString().includes('href="../static/site.css"'));
+  }
+  for (const basePath of ['', 'rn/', '/rn', '//evil.example/', '/a/../', '/A/', 'https://x.example/']) {
+    assert.deepEqual(build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW, basePath }).errs, ['BASE_PATH'], basePath);
+  }
 });

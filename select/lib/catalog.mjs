@@ -105,9 +105,11 @@ export function releaseErrors(p, nowIso) {
 const order = (a, b) => (a.rank ?? 9999) - (b.rank ?? 9999) || Date.parse(b.addedAt) - Date.parse(a.addedAt) || a.id.localeCompare(b.id);
 
 // validate(catalog, policy, { mode, now }) → { ok, errs, site } where site is everything the renderer may use.
-export function validate(catalog, policy, { mode, now }) {
+export const BASE_PATH_RE = /^\/([a-z0-9][a-z0-9-]{0,62}\/){0,3}$/;
+export function validate(catalog, policy, { mode, now, basePath = '/' }) {
   const errs = [];
   if (!['release', 'preview'].includes(mode)) return { ok: false, errs: ['MODE'] };
+  if (typeof basePath !== 'string' || !BASE_PATH_RE.test(basePath)) return { ok: false, errs: ['BASE_PATH'] };
   if (!isoOk(now)) return { ok: false, errs: ['NOW'] };
   const pol = checkPolicy(policy);
   if (!pol.ok) return { ok: false, errs: pol.errs };
@@ -135,5 +137,5 @@ export function validate(catalog, policy, { mode, now }) {
   if (errs.length) return { ok: false, errs };
   const items = listed.sort(order).map((p) => ({ ...p, live: p.status === 'verified' }));
   const usedCats = categories.filter((c) => items.some((p) => p.category === c.id));
-  return { ok: true, errs: [], site: { mode, now, merchant: policy.merchantName, categories: usedCats, items } };
+  return { ok: true, errs: [], site: { mode, now, basePath, merchant: policy.merchantName, categories: usedCats, items } };
 }

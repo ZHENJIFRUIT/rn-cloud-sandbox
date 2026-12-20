@@ -18,6 +18,9 @@ node select/scripts/serve.mjs <site> 8790                           # 127.0.0.1 
 node select/scripts/browser-check.mjs <shotsDir> http://127.0.0.1:8790/ --expect-live 100
 ```
 
+`--base-path /sub/` (default `/`) is the folder the site is served from; the 404 page links from it because it
+can be shown at any URL. All other pages use relative links.
+
 Exit codes: 0 ok, 2 usage/read error, 7 catalogue invalid. On any error nothing is written and an earlier build in
 `--out` stays as it was; `--out` must be empty or an earlier RN SELECT build.
 

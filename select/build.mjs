@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // RN SELECT static site builder. Reads a catalog directory (catalog.json + policy.json + assets/) and writes a
 // complete static site. It never fetches anything and never deploys: the output is a folder.
-//   node select/build.mjs --catalog <dir> --out <dir> --mode preview|release [--now ISO]
+//   node select/build.mjs --catalog <dir> --out <dir> --mode preview|release [--now ISO] [--base-path /sub/]
+//   --base-path: where the site will be served from (default "/"); used by the 404 page, which can appear at any URL.
 //   node select/build.mjs --catalog <dir> --check [--mode …]      → validate only, print a summary (for MAYA/NOVA)
 // Exit: 0 ok, 2 usage/read error, 7 catalog invalid (nothing written; an existing output is left untouched).
 // The output folder is switched by rename (previous build kept until the new one is in place), and only if it is
@@ -60,11 +61,11 @@ export function assetRefs(items) {
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
 // build({ catalogDir, mode, now }) → { ok, errs, files: Map(path → Buffer), summary }
-export function build({ catalogDir, mode, now }) {
+export function build({ catalogDir, mode, now, basePath = '/' }) {
   let catalog, policy;
   try { catalog = JSON.parse(readFileSync(join(catalogDir, 'catalog.json'), 'utf8')); policy = JSON.parse(readFileSync(join(catalogDir, 'policy.json'), 'utf8')); }
   catch { return { ok: false, code: 2, errs: ['READ_CATALOG_OR_POLICY'] }; }
-  const v = validate(catalog, policy, { mode, now });
+  const v = validate(catalog, policy, { mode, now, basePath });
   if (!v.ok) return { ok: false, code: 7, errs: v.errs };
   const files = new Map();
   const errs = [];
@@ -84,7 +85,7 @@ export function build({ catalogDir, mode, now }) {
   ];
   for (const [path, buf] of generated) { if (files.has(path)) return { ok: false, code: 7, errs: [`PATH_COLLISION:${path}`] }; files.set(path, buf); }
   const items = v.site.items;
-  const summary = { schema: 'rn-select-build/1', mode, generatedAt: now, listed: items.length, live: items.filter((p) => p.live).length, samples: items.filter((p) => !p.live).length, categories: v.site.categories.length };
+  const summary = { schema: 'rn-select-build/1', mode, basePath, generatedAt: now, listed: items.length, live: items.filter((p) => p.live).length, samples: items.filter((p) => !p.live).length, categories: v.site.categories.length };
   const manifest = { ...summary, files: Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b)).map(([p, b]) => [p, sha(b)])) };
   if (files.has('build-manifest.json')) return { ok: false, code: 7, errs: ['PATH_COLLISION:build-manifest.json'] };
   files.set('build-manifest.json', Buffer.from(JSON.stringify(manifest, null, 1) + '\n'));
@@ -127,7 +128,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const out = arg('--out');
   const say = (o, code) => { console.log(JSON.stringify(o)); process.exit(code); };
   if (!catalogDir || !mode || (!check && !out)) say({ ok: false, code: 2, reason: 'USAGE' }, 2);
-  const r = build({ catalogDir, mode, now });
+  const r = build({ catalogDir, mode, now, basePath: arg('--base-path') ?? '/' });
   if (!r.ok) say({ ok: false, code: r.code, errs: r.errs.slice(0, 50), more: Math.max(0, r.errs.length - 50) }, r.code);
   if (check) say({ ok: true, code: 0, ...r.summary }, 0);
   try { writeOut(out, r.files); } catch (e) { say({ ok: false, code: 2, reason: e.message }, 2); }

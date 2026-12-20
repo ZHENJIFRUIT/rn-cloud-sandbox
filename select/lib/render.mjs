@@ -13,8 +13,10 @@ const fmtDate = (iso) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taip
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
 
-function layout(site, { title, depth, body, desc, current }) {
-  const r = depth ? '../'.repeat(depth) : '';
+// Pages use links relative to their own folder, except the 404 page, which can be served at any URL: it links from
+// the deployment root (site.basePath, e.g. "/" or "/rn-select/").
+function layout(site, { title, depth, body, desc, current, absolute = false }) {
+  const r = absolute ? site.basePath : depth ? '../'.repeat(depth) : '';
   const preview = site.mode === 'preview';
   const nav = [['index.html', '全部好物', 'home'], ['disclosure.html', '分潤揭露', 'disclosure']]
     .map(([h, t, k]) => `<a class="navlink" href="${r}${h}"${current === k ? ' aria-current="page"' : ''}>${t}</a>`).join('');
@@ -147,7 +149,7 @@ export function renderDisclosure(site) {
 }
 
 export function renderNotFound(site) {
-  return layout(site, { title: `找不到頁面｜${BRAND}`, depth: 0, body: '<section class="hero hero-sm"><h1>找不到這個頁面</h1><p class="hero-sub"><a class="btn btn-ghost" href="index.html">回到全部好物</a></p></section>', desc: '找不到頁面' });
+  return layout(site, { title: `找不到頁面｜${BRAND}`, depth: 0, absolute: true, body: `<section class="hero hero-sm"><h1>找不到這個頁面</h1><p class="hero-sub"><a class="btn btn-ghost" href="${site.basePath}index.html">回到全部好物</a></p></section>`, desc: '找不到頁面' });
 }
 
 // All pages of a site: [{ path, html }]
