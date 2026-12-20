@@ -57,9 +57,11 @@ async function load(kind) {
     let complete = true;
     if (s === 'missing') kind = 'live';
     if (kind === 'live') ({ s, complete } = await fromLive());
+    else complete = s.complete === true;
     st.snapshot = s; st.offline = false; st.loadError = null;
     st.mode = kind === 'live' ? '來源：瀏覽器即時讀取公開 GitHub' : '來源：伺服器快照 snapshot.json';
-    // A partial live read is shown (its failed sources are flagged) but never replaces the last complete one.
+    // A partial read (live or snapshot) is shown with its failed sources flagged, but never replaces the last
+    // complete snapshot kept for offline use.
     if (complete) save(s);
   } catch (e) {
     const last = st.snapshot ?? cached();

@@ -318,22 +318,26 @@ export function project(src, nowIso) {
   for (const f of flags.filter((x) => ['DONE_RECEIPT_LEDGER_MISMATCH', 'RECEIPT_WITHOUT_LEDGER'].includes(x.kind))) next.push({ level: 'warn', text: `回執與帳本不一致：${f.eventId}`, url: f.url ?? null });
   const globalStop = team.find((m) => m.seat === 'MAYA').stop.files.filter((f) => f.scope === 'global');
   // Projects: only verified records; RN SELECT business counts need the private adapter.
-  // Project totals count each task once (task id + seat), in the state of its latest attempt; retries are attempts.
+  // Project totals count each task once (task id + seat) in the state of its LATEST ATTEMPT. Attempts are ordered by
+  // dispatch chronology — event ids D-YYYYMMDD-NNN are issued in order — never by last activity, so a late result
+  // of an older attempt cannot hide the current retry.
   const projects = new Map();
-  const seenTask = new Set();
-  for (const t of tasks) { // tasks are newest first, so the first one seen per identity is the latest attempt
+  const latest = new Map();
+  const newerAttempt = (a, b) => ((a.eventId ?? '') >= (b.eventId ?? '') ? a : b);
+  for (const t of tasks) {
     const key = t.taskId ? `${t.taskId}|${t.seat}` : `event|${t.eventId}`;
     const p = t.project ?? '（未編號）';
     if (!projects.has(p)) projects.set(p, { id: p, tasks: [], events: 0 });
     projects.get(p).events++;
-    if (seenTask.has(key)) continue;
-    seenTask.add(key);
-    projects.get(p).tasks.push(t);
+    latest.set(key, latest.has(key) ? newerAttempt(latest.get(key), t) : t);
   }
+  for (const t of latest.values()) projects.get(t.project ?? '（未編號）').tasks.push(t);
+  for (const p of projects.values()) p.tasks.sort((a, b) => ((a.at ?? '') < (b.at ?? '') ? 1 : -1));
   const notConnected = { status: 'not_connected' };
   return {
     schema: SCHEMA,
     generatedAt: nowIso,
+    complete: collectionHealth(src).all, // false: some source failed; consumers must not replace a complete snapshot
     repo: src.repo,
     collectedAt: src.collectedAt ?? null,
     sources,

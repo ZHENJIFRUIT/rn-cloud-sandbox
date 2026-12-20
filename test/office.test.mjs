@@ -459,3 +459,31 @@ test('R4 P2: project totals count a retried task once, in the state of its lates
   assert.match(renderView('projects', { snapshot: s, now: TEST_NOW }), /共 1 項任務（2 次派工，含重試）/);
   assert.equal(s.tasks.filter((t) => t.taskId === 'RN-TS-0001-MKT-001').length, 2); // history keeps both attempts
 });
+
+// ---- CODEX R5 (46001ae) regressions --------------------------------------------------------------------------
+test('R5 P2: the server-side collector never overwrites a snapshot with an incomplete collection', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync: wf, readFileSync: rf } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/rnoc-`);
+  const out = `${dir}/snapshot.json`;
+  wf(out, 'GOOD');
+  const fx = `${dir}/down.json`;
+  const down = testSources(); down.board = { ok: false, error: 'NETWORK' };
+  wf(fx, JSON.stringify(down));
+  let code = 0;
+  try { execFileSync(process.execPath, ['office/collect.mjs', '--fixture', fx, '--out', out, '--now', TEST_NOW], { stdio: 'pipe' }); } catch (e) { code = e.status; }
+  assert.equal(code, 3);
+  assert.equal(rf(out, 'utf8'), 'GOOD');
+  execFileSync(process.execPath, ['office/collect.mjs', '--fixture', 'office/fixtures/test-sources.mjs', '--out', out, '--now', TEST_NOW], { stdio: 'pipe' });
+  assert.equal(JSON.parse(rf(out, 'utf8')).complete, true);
+  assert.equal(snap((x) => { x.board = { ok: false, error: 'NETWORK' }; }).complete, false);
+  assert.match(readFileSync(new URL('../office/app/app.js', import.meta.url), 'utf8'), /else complete = s\.complete === true;/);
+});
+
+test('R5 P2: the latest attempt is chosen by dispatch order, so a late result of an older attempt cannot hide the retry', () => {
+  const s = snap((x) => { for (const e of x.ledger.data.entries) if (e.eventId === 'D-20261220-901' && e.result === 'done') e.at = '2026-12-20T07:55:00.000Z'; });
+  const p = s.projects.find((y) => y.id === 'RN-TS-0001');
+  assert.deepEqual(p.byState, { pending: 1 });
+  assert.equal(p.total, 1);
+});
