@@ -251,8 +251,10 @@ test('CODEX R5 P2: no write may start in the last minutes of the window', () => 
 
 test('CODEX R6 P1: the pre-write gate re-reads STOP (local and canonical) every time', () => {
   const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
-  const g = src.slice(src.indexOf('const gate = () => {'), src.indexOf('};', src.indexOf('const gate = () => {')));
-  assert.match(g, /stopState\(\{ remote: remoteStop \}\)/);
-  assert.ok(g.indexOf('stopState') < g.indexOf('windowState'), 'STOP first, then the window on a fresh clock');
+  const g = src.slice(src.indexOf('const gateState = () => {'), src.indexOf('const gate = () =>'));
+  assert.match(g, /stopState\(\{ remote: remoteStop, seat \}\)/);
+  assert.match(g, /authState\(\{ seat, now: clock\(\), stop, grantRead, win: loadWindow\(\) \}\)/);
+  assert.ok(g.indexOf('stopState') < g.indexOf('readGrant') && g.indexOf('readGrant') < g.indexOf('authState'), 'STOP first, then the grant, then authorisation on a fresh clock');
+  assert.match(src, /const gate = \(\) => \{ const g = gateState\(\);/);
   assert.equal((src.match(/\bgate\(\)/g) ?? []).length >= 3, true);
 });

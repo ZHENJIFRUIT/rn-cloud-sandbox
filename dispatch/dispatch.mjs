@@ -1,97 +1,190 @@
 #!/usr/bin/env node
-// RN-INFRA-006 dispatch guard CLI for a seat's cloud routine (REST only; GraphQL is blocked there).
+// RN-INFRA-006/008 dispatch guard CLI for a seat's cloud routine (REST only; GraphQL is blocked there).
 //   find   --seat SEAT                                   → id of the oldest unprocessed dispatch comment
 //   check  --seat SEAT --comment-id N                    → exit 0 only if it may run
-//   stop   --seat SEAT                                   → exit 0 if no STOP and the window is open, else 3
-// Every command first requires no STOP AND an open NOVA window (dispatch/WINDOW.json); else exit 3.
-//   record --seat SEAT --comment-id N --result claimed|done|rejected|blocked [--session S] [--note T]
-// Exit: 0 ok, 2 usage/fetch, 3 STOP, 4 daily cap, 5 attempt cap, 6 duplicate/stale, 7 invalid (answer once),
-// 8 not for this runner / own output (ignore silently).
-// STOP is checked twice and fails closed: the local tree (dispatch/STOP, intake/STOP, pilot/STOP) AND the canonical
-// switch intake/STOP on branch rn-pilot/intake-001, read over REST. If that read fails, it is STOP.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+//   stop   --seat SEAT                                   → exit 0 if nothing stops this seat and it is authorised, else 3
+//   record --seat SEAT --comment-id N --result R [--session S] [--note T] [--push]
+//          R: claimed|done|rejected|blocked (window and duty), failed|quota (duty only)
+//          --push: atomic — fetch the ledger branch, decide on the fetched ledger, commit, plain push; a rejected
+//          (non-fast-forward) push means someone else wrote first, so it fetches and decides again (max 4 tries).
+//   quota  --seat SEAT                                   → exit 0 if the free REST quota is above the floor, else 4
+//   lint-public  --file F                                → exit 0 if F is safe for the public board, else 7
+//   check-outputs --dir D --event E                      → exit 0 if D/drafts/E/* is within the output limits, else 7
+// Gate, in this order, at start, after every network call and immediately before every write:
+//   1. global emergency STOP: dispatch/STOP, intake/STOP, pilot/STOP in the tree, or canonical intake/STOP on
+//      rn-pilot/intake-001 (REST). Stops every seat.
+//   2. seat STOP: dispatch/STOP-<SEAT> in the tree, or canonical intake/STOP-<SEAT>. Stops that seat only.
+//   3. authorisation: canonical duty/<SEAT>.json present → that grant must be open (duty.mjs; never falls back);
+//      absent → the NOVA test window dispatch/WINDOW.json must be open (protocol.mjs).
+// Any unreadable canonical file counts as STOP (fail closed). Exit: 0 ok, 2 usage/fetch, 3 STOP or not authorised,
+// 4 cap/busy/quota, 5 attempt or time cap, 6 duplicate/stale, 7 invalid (answer once), 8 not for this runner.
+import { readFileSync, writeFileSync, existsSync, readdirSync, lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { MAX_AGE_MIN, windowState, gatedDecide, gatedRecord } from './protocol.mjs';
+import { dutyState, decideDuty, recordDuty, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
 
 export const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
+export const CANON = 'rn-pilot/intake-001';
+export const LEDGER_BRANCH = 'rn-pilot/dispatch-001';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const LEDGER = join(ROOT, 'dispatch', 'ledger.json');
 export const WINDOW = join(ROOT, 'dispatch', 'WINDOW.json');
 export function loadWindow(path = WINDOW) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } }
 
-const ghJson = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+const ghJson = (path) => JSON.parse(sh('gh', ['api', path]));
 
 // exists(path) → boolean; remote(path) → 'present' | 'absent' (throws on any other failure)
-export function stopState({ exists = existsSync, remote } = {}) {
+export function stopState({ exists = existsSync, remote, seat } = {}) {
   // pilot/STOP is the repository-wide switch (README: automation stops whenever it exists on the branch).
   if (['dispatch/STOP', 'intake/STOP', 'pilot/STOP'].some((f) => exists(join(ROOT, f)))) return { stop: true, why: 'local STOP file' };
-  try {
-    const r = remote(`repos/${REPO}/contents/intake/STOP?ref=rn-pilot/intake-001`);
-    if (r === 'present') return { stop: true, why: 'canonical intake/STOP present' };
-    if (r === 'absent') return { stop: false, why: 'no STOP' };
-    return { stop: true, why: 'canonical STOP state unknown (fail closed)' };
-  } catch {
-    return { stop: true, why: 'canonical STOP unreadable (fail closed)' };
+  if (seat && exists(join(ROOT, `dispatch/STOP-${seat}`))) return { stop: true, why: `local seat STOP-${seat}` };
+  const files = ['intake/STOP', ...(seat ? [`intake/STOP-${seat}`] : [])];
+  for (const f of files) {
+    let r;
+    try { r = remote(`repos/${REPO}/contents/${f}?ref=${CANON}`); } catch { return { stop: true, why: `canonical ${f} unreadable (fail closed)` }; }
+    if (r === 'present') return { stop: true, why: `canonical ${f} present` };
+    if (r !== 'absent') return { stop: true, why: `canonical ${f} state unknown (fail closed)` };
   }
+  return { stop: false, why: 'no STOP' };
 }
 
 // 'present' on 200, 'absent' only on an explicit HTTP 404; anything else throws (→ STOP, fail closed).
-export function remoteStop(path, run = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) {
+export function remoteStop(path, run = (args) => sh('gh', args)) {
   try { run(['api', path, '--jq', '.path']); return 'present'; } catch (e) {
     if (/\(HTTP 404\)/.test(`${e.stderr ?? ''}`)) return 'absent';
     throw e;
   }
 }
 
-function inboxOf(comment) {
-  const n = Number(/\/issues\/(\d+)$/.exec(comment.issue_url ?? '')?.[1]);
-  if (!Number.isInteger(n)) throw new Error('comment has no issue');
-  return ghJson(`repos/${REPO}/issues/${n}`);
+// Canonical duty grant → { state: 'absent' } | { state: 'present', grant } (unparseable JSON → grant 'BAD', which
+// dutyState rejects). Any failure other than an explicit 404 throws, and the caller treats it as STOP.
+export function readGrant(seat, run = (args) => sh('gh', args)) {
+  let b64;
+  try { b64 = run(['api', `repos/${REPO}/contents/duty/${seat}.json?ref=${CANON}`, '--jq', '.content']); } catch (e) {
+    if (/\(HTTP 404\)/.test(`${e.stderr ?? ''}`)) return { state: 'absent' };
+    throw e;
+  }
+  try { return { state: 'present', grant: JSON.parse(Buffer.from(b64.replace(/\s+/g, ''), 'base64').toString('utf8')) }; } catch { return { state: 'present', grant: 'BAD' }; }
+}
+
+// STOP (global, then seat) → authorisation. Returns { ok: true, mode, grant? } or { ok: false, code: 3, reason }.
+export function authState({ seat, now, stop, grantRead, win }) {
+  if (stop.stop) return { ok: false, code: 3, reason: 'STOP', why: stop.why };
+  if (grantRead.state === 'present') {
+    const d = dutyState(grantRead.grant, seat, now);
+    return d.open ? { ok: true, mode: 'duty', grant: grantRead.grant } : { ok: false, code: 3, reason: d.reason };
+  }
+  const w = windowState(win, now);
+  return w.open ? { ok: true, mode: 'window' } : { ok: false, code: 3, reason: w.reason };
+}
+
+// Compare-and-swap on the ledger branch: the push is a plain (non-force) push, so it only lands if nobody else
+// pushed since our fetch. git(args) runs git in the clone; mutate(ledger) → {ok, ledger} | refusal.
+export function atomicWrite({ git, mutate, gate, ledgerPath, message, tries = 4 }) {
+  for (let i = 1; i <= tries; i++) {
+    git(['fetch', '-q', 'origin', LEDGER_BRANCH]);
+    git(['checkout', '-q', '-B', LEDGER_BRANCH, 'FETCH_HEAD']);
+    const ledger = existsSync(ledgerPath) ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : { entries: [] };
+    const r = mutate(ledger);
+    if (!r.ok) return r;
+    const g = gate();
+    if (!g.ok) return g;
+    writeFileSync(ledgerPath, `${JSON.stringify(r.ledger, null, 2)}\n`);
+    git(['add', ledgerPath]);
+    git(['commit', '-q', '-m', message]);
+    try { git(['push', '-q', 'origin', `HEAD:${LEDGER_BRANCH}`]); } catch { continue; }
+    return { ok: true, code: 0, reason: 'RECORDED', sha: git(['rev-parse', 'HEAD']).trim(), attempt: i, entries: r.ledger.entries.length };
+  }
+  return { ok: false, code: 2, reason: 'LEDGER_CONTENTION' };
+}
+
+export function listFiles(dir, base = dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    const p = join(dir, d.name);
+    if (d.isDirectory()) return listFiles(p, base);
+    return [{ path: p.slice(base.length + 1), size: d.isFile() ? lstatSync(p).size : Infinity }];
+  });
 }
 
 function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
   const out = (o) => { process.stdout.write(`${JSON.stringify(o)}\n`); process.exit(o.code ?? (o.ok ? 0 : 2)); };
   const cmd = argv[0];
+  if (cmd === 'lint-public') {
+    let text; try { text = readFileSync(arg('--file'), 'utf8'); } catch { out({ ok: false, code: 2, reason: 'USAGE' }); }
+    const r = lintPublic(text); out({ ...r, code: r.ok ? 0 : 7 });
+  }
+  if (cmd === 'check-outputs') {
+    const ev = arg('--event'); let files;
+    try { files = listFiles(join(arg('--dir'), 'drafts', ev)).map((f) => ({ ...f, path: `drafts/${ev}/${f.path}` })); } catch { out({ ok: false, code: 7, errs: ['NO_OUTPUT'] }); }
+    const r = checkOutputs(files, ev); out({ ...r, code: r.ok ? 0 : 7 });
+  }
   const seat = arg('--seat');
-  // Always the real clock: no time override exists, so an expired window cannot be reopened.
+  // Always the real clock: no time override exists, so an expired window or grant cannot be reopened.
   const clock = () => new Date().toISOString();
-  if (!['find', 'check', 'record', 'stop'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
-  const win = loadWindow();
-  // gate = STOP (local + canonical, fail closed) THEN the window on a fresh clock read. Run at start, after the
-  // network calls, and immediately before the ledger write, so neither a raised STOP nor an expiry is missed.
-  const gate = () => {
-    const st = stopState({ remote: remoteStop });
-    if (st.stop) out({ ok: false, code: 3, reason: 'STOP', why: st.why });
-    const w = windowState(win, clock());
-    if (!w.open) out({ ok: false, code: 3, reason: w.reason });
+  if (!['find', 'check', 'record', 'stop', 'quota'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
+  // The window is re-read on every use: an atomic write re-checks out the ledger branch between reads.
+  const gateState = () => {
+    const stop = stopState({ remote: remoteStop, seat });
+    if (stop.stop) return { ok: false, code: 3, reason: 'STOP', why: stop.why };
+    let grantRead;
+    try { grantRead = readGrant(seat); } catch { return { ok: false, code: 3, reason: 'STOP', why: 'canonical duty grant unreadable (fail closed)' }; }
+    return authState({ seat, now: clock(), stop, grantRead, win: loadWindow() });
   };
-  gate();
-  let now = clock();
-  if (cmd === 'stop') out({ ok: true, code: 0, reason: 'NO_STOP' });
-  const ledger = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : { entries: [] };
+  const gate = () => { const g = gateState(); if (!g.ok) out(g); return g; };
+  let auth = gate();
+  if (cmd === 'stop') out({ ok: true, code: 0, reason: 'NO_STOP', mode: auth.mode });
+  if (cmd === 'quota') {
+    let rate; try { rate = ghJson('rate_limit'); } catch { out({ ok: false, code: 4, reason: 'FREE_QUOTA_UNKNOWN' }); }
+    out(quotaOk(rate) ? { ok: true, code: 0, reason: 'QUOTA_OK' } : { ok: false, code: 4, reason: 'FREE_QUOTA_EXHAUSTED' });
+  }
+  const decideFor = (a, ledger, c, inbox, now) => (a.mode === 'duty'
+    ? decideDuty(ledger, c, inbox, { now, seat }, a.grant)
+    : gatedDecide(ledger, c, inbox, { stop: false, now, seat }, loadWindow()));
+  const ledgerNow = () => (existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : { entries: [] });
   if (cmd === 'find') {
     // Inbox = OPEN issue titled exactly "[RN-INBOX] SEAT"; scan its recent comments, oldest first.
-    const issues = JSON.parse(execFileSync('gh', ['api', '--paginate', `repos/${REPO}/issues?state=open&per_page=100`, '--jq', '[.[] | select(.pull_request == null)]'], { encoding: 'utf8' }).replace(/\]\s*\[/g, ','));
+    const issues = JSON.parse(sh('gh', ['api', '--paginate', `repos/${REPO}/issues?state=open&per_page=100`, '--jq', '[.[] | select(.pull_request == null)]']).replace(/\]\s*\[/g, ','));
     const inbox = issues.filter((i) => i.title === `[RN-INBOX] ${seat}`);
     if (inbox.length !== 1) out({ ok: false, code: 2, reason: inbox.length ? 'MULTIPLE_INBOXES' : 'NO_INBOX' });
+    const now = clock();
     const since = new Date(Date.parse(now) - MAX_AGE_MIN * 60_000).toISOString();
-    const comments = JSON.parse(execFileSync('gh', ['api', '--paginate', `repos/${REPO}/issues/${inbox[0].number}/comments?since=${since}&per_page=100`], { encoding: 'utf8' }).replace(/\]\s*\[/g, ','));
+    const comments = JSON.parse(sh('gh', ['api', '--paginate', `repos/${REPO}/issues/${inbox[0].number}/comments?since=${since}&per_page=100`]).replace(/\]\s*\[/g, ','));
+    const ledger = ledgerNow();
     const seen = new Set((ledger.entries ?? []).map((e) => e.commentId));
     // Skip what needs no answer: own output / not for us (8) and duplicates or stale replays (6), so a replay
     // cannot block later valid dispatches. Invalid (7) and capped (4/5) are returned once, then recorded.
-    const next = comments.filter((c) => !seen.has(c.id)).find((c) => ![6, 8].includes(gatedDecide(ledger, c, inbox[0], { stop: false, now, seat }, win).code));
+    const next = comments.filter((c) => !seen.has(c.id)).find((c) => ![3, 6, 8].includes(decideFor(auth, ledger, c, inbox[0], now).code));
     out(next ? { ok: true, code: 0, commentId: next.id } : { ok: false, code: 8, reason: 'NOTHING_TO_DO' });
   }
   const id = Number(arg('--comment-id'));
   if (!Number.isInteger(id) || id < 1) out({ ok: false, code: 2, reason: 'USAGE' });
   let comment; let inbox;
-  try { comment = ghJson(`repos/${REPO}/issues/comments/${id}`); inbox = inboxOf(comment); } catch (e) { out({ ok: false, code: 2, reason: 'FETCH_FAILED' }); }
-  gate(); now = clock(); // re-check after the network calls
-  if (cmd === 'check') out(gatedDecide(ledger, comment, inbox, { stop: false, now, seat }, win));
-  const r = gatedRecord(ledger, comment, inbox, arg('--result'), { stop: false, now, seat, session: arg('--session', 'unknown'), note: arg('--note', '') }, win);
+  try {
+    comment = ghJson(`repos/${REPO}/issues/comments/${id}`);
+    const n = Number(/\/issues\/(\d+)$/.exec(comment.issue_url ?? '')?.[1]);
+    if (!Number.isInteger(n)) throw new Error('comment has no issue');
+    inbox = ghJson(`repos/${REPO}/issues/${n}`);
+  } catch { out({ ok: false, code: 2, reason: 'FETCH_FAILED' }); }
+  auth = gate(); // re-check after the network calls
+  if (cmd === 'check') out({ ...decideFor(auth, ledgerNow(), comment, inbox, clock()), authMode: auth.mode });
+  const result = arg('--result');
+  const opts = () => ({ stop: false, now: clock(), seat, session: arg('--session', 'unknown'), note: arg('--note', '') });
+  const mutate = (ledger) => {
+    const a = gateState(); // fresh STOP, grant and window for the decision itself
+    if (!a.ok) return a;
+    if (a.mode === 'duty') return recordDuty(ledger, comment, inbox, result, opts(), a.grant);
+    if (['failed', 'quota'].includes(result)) return { ok: false, code: 2, reason: 'USAGE' };
+    return gatedRecord(ledger, comment, inbox, result, opts(), loadWindow());
+  };
+  if (argv.includes('--push')) {
+    const git = (args) => sh('git', args, { cwd: ROOT });
+    out(atomicWrite({ git, mutate, gate: gateState, ledgerPath: LEDGER, message: `dispatch: ${result} ${seat} ${id}` }));
+  }
+  const r = mutate(ledgerNow());
   if (!r.ok) out(r);
   gate(); // last check immediately before the write
   writeFileSync(LEDGER, `${JSON.stringify(r.ledger, null, 2)}\n`);
