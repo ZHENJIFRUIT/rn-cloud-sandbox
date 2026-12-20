@@ -1,0 +1,37 @@
+# RN SELECT tests: read-only token, no secrets, 10-minute cap, select branches only. No deploy, no Pages, no artifact.
+# Stop: create select/STOP on the branch (scope: RN SELECT only; pilot/STOP keeps governing the pilot CI).
+name: select tests
+on:
+  push:
+    branches: ['rn-pilot/select-**']
+permissions:
+  contents: read
+concurrency:
+  group: select-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    if: ${{ github.repository == 'ZHENJIFRUIT/rn-cloud-sandbox' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Stop switch
+        id: stop
+        run: |
+          if [ -e select/STOP ]; then echo "select/STOP present: skipping"; echo "stopped=1" >> "$GITHUB_OUTPUT"; else echo "stopped=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Tests
+        if: steps.stop.outputs.stopped == '0'
+        run: |
+          echo "sha=$GITHUB_SHA"; node --version
+          TZ=UTC node --test test/select.test.mjs
+      - name: Synthetic 100-product release build (summary only)
+        if: steps.stop.outputs.stopped == '0'
+        run: |
+          node select/fixtures/make-demo.mjs "$RUNNER_TEMP/demo"
+          node select/build.mjs --catalog "$RUNNER_TEMP/demo" --out "$RUNNER_TEMP/site" --mode release --now 2026-12-21T02:00:00Z

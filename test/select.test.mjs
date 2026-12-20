@@ -1,0 +1,205 @@
+// RN SELECT engine tests. Synthetic TEST data only (fictional merchant on a reserved example host).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { validate, linkOk, checkPolicy, textOk, VERIFY_MAX_DAYS } from '../select/lib/catalog.mjs';
+import { renderSite, esc } from '../select/lib/render.mjs';
+import { build, writeOut, checkAsset } from '../select/build.mjs';
+import { demoCatalog, writeDemo, DEMO_POLICY, DEMO_NOW } from '../select/fixtures/make-demo.mjs';
+import { png } from '../select/lib/png.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BUILD = join(ROOT, 'select', 'build.mjs');
+const tmp = () => mkdtempSync(join(tmpdir(), 'rnsel-test-'));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const v = (cat, mode = 'release', pol = DEMO_POLICY, now = DEMO_NOW) => validate(cat, pol, { mode, now });
+const one = (patch = {}, base = demoCatalog().products[0]) => { const c = demoCatalog(); c.products = [{ ...clone(base), ...patch }]; return c; };
+const cli = (args) => { try { return { code: 0, out: JSON.parse(execFileSync('node', [BUILD, ...args], { encoding: 'utf8' })) }; } catch (e) { return { code: e.status, out: JSON.parse(e.stdout) }; } };
+
+test('100 verified products build in release; candidate/draft/retired are not listed', () => {
+  const r = v(demoCatalog());
+  assert.equal(r.ok, true, r.errs?.join());
+  assert.equal(r.site.items.length, 100);
+  assert.ok(r.site.items.every((p) => p.live && p.status === 'verified'));
+  assert.deepEqual(r.site.items.slice(0, 6).map((p) => p.rank), [1, 2, 3, 4, 5, 6]);
+});
+
+test('preview adds candidates as non-live samples, never drafts or retired', () => {
+  const r = v(demoCatalog(), 'preview');
+  assert.equal(r.ok, true);
+  assert.equal(r.site.items.length, 101);
+  const sample = r.site.items.filter((p) => !p.live);
+  assert.deepEqual(sample.map((p) => p.status), ['candidate']);
+});
+
+test('link policy: only https on an exact allowed host, no credentials/port, canonical, bounded', () => {
+  const ok = ['https://shop.example/item/1', 'https://shop.example/a?b=c&d=e'];
+  const bad = ['http://shop.example/x', 'https://shop.example.evil.test/x', 'https://evilshop.example/x', 'https://x.shop.example/x',
+    'https://user:pw@shop.example/x', 'https://shop.example:8443/x', 'javascript:alert(1)', 'https://shop.example/a b', 'https://SHOP.example/x',
+    'https://shop.example', `https://shop.example/${'a'.repeat(300)}`, 'https://shop.example/"x', "https://shop.example/'x", 'https://shop.example/<x>', null, 42, '//shop.example/x'];
+  for (const u of ok) assert.equal(linkOk(u, DEMO_POLICY), true, u);
+  for (const u of bad) assert.equal(linkOk(u, DEMO_POLICY), false, String(u));
+});
+
+test('policy must name a merchant and 1–5 plain hosts', () => {
+  assert.equal(checkPolicy(DEMO_POLICY).ok, true);
+  for (const p of [null, {}, { ...DEMO_POLICY, hosts: [] }, { ...DEMO_POLICY, hosts: ['*.example'] }, { ...DEMO_POLICY, hosts: ['shop.example/x'] },
+    { ...DEMO_POLICY, hosts: ['localhost'] }, { ...DEMO_POLICY, hosts: ['a.example', 'a.example'] }, { ...DEMO_POLICY, merchantName: '' },
+    { ...DEMO_POLICY, merchantName: 'https://x.example' }, { ...DEMO_POLICY, extra: 1 }, { ...DEMO_POLICY, schema: 'x' }]) {
+    assert.equal(checkPolicy(p).ok, false, JSON.stringify(p));
+  }
+  assert.deepEqual(v(demoCatalog(), 'release', { ...DEMO_POLICY, hosts: [] }).errs, ['POLICY_HOSTS']);
+});
+
+test('shopper text: bounded, no control characters, no embedded links', () => {
+  assert.equal(textOk('好物', 40), true);
+  for (const s of ['', ' 前後空白', 'a\nb', 'x y', 'see https://x.example', 'www.x.example', 'a'.repeat(41), 5]) assert.equal(textOk(s, 40), false, String(s));
+  const r = v(one({ tagline: '前往 https://evil.example 購買' }));
+  assert.deepEqual(r.errs, ['RS-0001:TAGLINE']);
+});
+
+test('structure: unknown keys, duplicate ids, unknown category, bad status/type/rank all fail closed', () => {
+  assert.deepEqual(v(one({ extra: 1 })).errs, ['RS-0001:SHAPE']);
+  assert.deepEqual(v(one({ category: 'nope' })).errs, ['RS-0001:CATEGORY']);
+  assert.deepEqual(v(one({ status: 'live' })).errs, ['RS-0001:STATUS']);
+  assert.deepEqual(v(one({ type: 'ad' })).errs, ['RS-0001:TYPE']);
+  assert.deepEqual(v(one({ rank: -1 })).errs, ['RS-0001:RANK']);
+  assert.deepEqual(v(one({ id: 'RS-1' })).errs, ['?:ID']);
+  const c = demoCatalog(); c.products[1].id = c.products[0].id;
+  assert.ok(v(c).errs.includes('RS-0001:DUPLICATE_ID'));
+  const big = demoCatalog(); big.products = Array.from({ length: 201 }, () => clone(big.products[0]));
+  assert.deepEqual(v(big).errs, ['PRODUCTS']);
+  assert.deepEqual(v({ ...demoCatalog(), x: 1 }).errs, ['CATALOG_SHAPE']);
+});
+
+test('release gate: verification by OWNER/NOVA, all checks true, not stale, not in the future, has a link', () => {
+  const base = demoCatalog().products[0];
+  const ver = (patch) => ({ verified: { ...base.verified, ...patch } });
+  assert.deepEqual(v(one(ver({ by: 'MAYA' }))).errs, ['RS-0001:VERIFIED_SHAPE']);
+  assert.deepEqual(v(one(ver({ checks: { ...base.verified.checks, media: false } }))).errs, ['RS-0001:RELEASE_CHECK_MEDIA']);
+  assert.deepEqual(v(one(ver({ checks: { ...base.verified.checks, price: 'yes' } }))).errs, ['RS-0001:VERIFIED_SHAPE']);
+  assert.deepEqual(v(one(ver({ at: '2026-12-22T00:00:00Z' }))).errs, ['RS-0001:RELEASE_VERIFIED_IN_FUTURE']);
+  assert.deepEqual(v(one(ver({ at: '2026-11-01T00:00:00Z' }))).errs, ['RS-0001:RELEASE_VERIFIED_BEFORE_ADDED', 'RS-0001:RELEASE_VERIFICATION_STALE']);
+  const stale = new Date(Date.parse(DEMO_NOW) - (VERIFY_MAX_DAYS + 1) * 86400e3).toISOString().replace('.000', '');
+  assert.deepEqual(v(one({ ...ver({ at: stale }), addedAt: '2026-11-01T00:00:00Z' })).errs, ['RS-0001:RELEASE_VERIFICATION_STALE']);
+  const noLink = one(); delete noLink.products[0].link;
+  assert.deepEqual(v(noLink).errs, ['RS-0001:RELEASE_NO_LINK']);
+  const noVer = one(); delete noVer.products[0].verified;
+  assert.deepEqual(v(noVer).errs, ['RS-0001:RELEASE_NOT_VERIFIED']);
+  // A broken verified product also fails the preview (one rule set, fail closed).
+  assert.equal(v(one(ver({ at: '2026-12-22T00:00:00Z' })), 'preview').ok, false);
+});
+
+test('release with nothing verified is refused; preview of candidates alone is allowed', () => {
+  const c = demoCatalog(); c.products = c.products.filter((p) => p.status !== 'verified');
+  assert.deepEqual(v(c).errs, ['RELEASE_EMPTY']);
+  assert.equal(v(c, 'preview').ok, true);
+});
+
+test('media: asset paths are confined, lower-case, image/video types only; rights recorded', () => {
+  for (const src of ['../x.png', 'assets/../x.png', 'assets/X.png', 'assets/a.svg', 'assets/sub/a.png', '/assets/a.png', 'https://x.example/a.png', 'assets/a.mp4']) {
+    assert.ok(v(one({ image: { ...demoCatalog().products[0].image, src } })).errs.includes('RS-0001:IMAGE_SRC'), src);
+  }
+  assert.deepEqual(v(one({ image: { ...demoCatalog().products[0].image, license: { basis: 'found-online', ref: 'x' } } })).errs, ['RS-0001:IMAGE_LICENSE']);
+  assert.deepEqual(v(one({ video: { src: 'assets/a.png', license: { basis: 'own', ref: 'x' } } })).errs, ['RS-0001:VIDEO_SRC']);
+  assert.equal(v(one({ video: { src: 'assets/clip.mp4', poster: 'assets/rs-0001.png', license: { basis: 'own', ref: 'x' } } })).ok, true);
+});
+
+test('rendering: escaped text, disclosure + CSP on every page, internal type never shown, samples have no link', () => {
+  const c = demoCatalog();
+  c.products[0].name = '<img src=x onerror=alert(1)>';
+  c.products[100].name = 'SAMPLE-CANDIDATE';
+  const r = v(c, 'preview');
+  assert.equal(r.ok, true, r.errs?.join());
+  const pages = renderSite(r.site);
+  assert.equal(pages.length, 3 + 8 + 101);
+  for (const { path, html } of pages) {
+    assert.ok(!html.includes('<img src=x'), path);
+    assert.ok(html.includes('本站含分潤連結'), path);
+    assert.ok(html.includes('Content-Security-Policy'), path);
+    assert.ok(html.includes('noindex'), path);
+    assert.ok(!/\b(traffic|conversion|revenue)\b/.test(html), path);
+    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/)?assets\/site\.js")/.test(html), path);
+    for (const m of html.matchAll(/https?:\/\/[^"'\s<]+/g)) assert.match(m[0], /^https:\/\/shop\.example\/item\/RS-0\d{3}$/, `${path} ${m[0]}`);
+  }
+  const sample = pages.find((p) => p.path === 'p/RS-0101.html').html;
+  assert.ok(sample.includes('樣本・尚未上架') && !sample.includes('shop.example'));
+  const live = pages.find((p) => p.path === 'p/RS-0002.html').html;
+  assert.equal(live.match(/rel="sponsored noopener"/g).length, 2);
+  assert.ok(live.includes('href="https://shop.example/item/RS-0002"'));
+  assert.equal(esc(`<"'&>`), '&lt;&quot;&#39;&amp;&gt;');
+});
+
+test('release pages are indexable; preview is not', () => {
+  const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, true, r.errs?.join());
+  assert.ok(!r.files.get('index.html').toString().includes('noindex'));
+  assert.match(r.files.get('robots.txt').toString(), /Allow: \//);
+  const p = build({ catalogDir: writeDemoDir(), mode: 'preview', now: DEMO_NOW });
+  assert.match(p.files.get('robots.txt').toString(), /Disallow: \//);
+  assert.ok(p.files.get('index.html').toString().includes('內部預覽'));
+});
+
+function writeDemoDir() { const d = tmp(); writeDemo(d); return d; }
+
+test('build manifest lists every file with its sha256', () => {
+  const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW });
+  const m = JSON.parse(r.files.get('build-manifest.json'));
+  assert.equal(m.live, 100);
+  assert.equal(Object.keys(m.files).length, r.files.size - 1);
+  for (const [p, h] of Object.entries(m.files)) assert.equal(createHash('sha256').update(r.files.get(p)).digest('hex'), h, p);
+});
+
+test('assets: missing, symlink, wrong type, oversize and escaping files are refused', () => {
+  const d = writeDemoDir();
+  const outside = join(tmp(), 'o.png'); writeFileSync(outside, png(2, 2, () => [0, 0, 0]));
+  symlinkSync(outside, join(d, 'assets', 'link.png'));
+  writeFileSync(join(d, 'assets', 'fake.png'), 'not a png');
+  writeFileSync(join(d, 'assets', 'big.png'), Buffer.concat([png(2, 2, () => [0, 0, 0]), Buffer.alloc(2 * 1024 * 1024)]));
+  assert.equal(checkAsset(d, 'assets/nope.png', 'image').err, 'ASSET_MISSING:assets/nope.png');
+  assert.equal(checkAsset(d, 'assets/link.png', 'image').err, 'ASSET_NOT_FILE:assets/link.png');
+  assert.equal(checkAsset(d, 'assets/fake.png', 'image').err, 'ASSET_TYPE:assets/fake.png');
+  assert.equal(checkAsset(d, 'assets/big.png', 'image').err, 'ASSET_TOO_LARGE:assets/big.png');
+  const c = JSON.parse(readFileSync(join(d, 'catalog.json'))); c.products[0].image.src = 'assets/fake.png';
+  writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  assert.deepEqual(build({ catalogDir: d, mode: 'release', now: DEMO_NOW }).errs, ['ASSET_TYPE:assets/fake.png']);
+});
+
+test('CLI: invalid catalog exits 7 and leaves the previous output untouched; refuses a non-build folder', () => {
+  const d = writeDemoDir();
+  const out = join(tmp(), 'site');
+  assert.equal(cli(['--catalog', d, '--out', out, '--mode', 'release', '--now', DEMO_NOW]).code, 0);
+  const before = readFileSync(join(out, 'build-manifest.json'), 'utf8');
+  const c = JSON.parse(readFileSync(join(d, 'catalog.json'))); c.products[0].link.url = 'http://shop.example/x';
+  writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  const bad = cli(['--catalog', d, '--out', out, '--mode', 'release', '--now', DEMO_NOW]);
+  assert.equal(bad.code, 7);
+  assert.deepEqual(bad.out.errs, ['RS-0001:LINK']);
+  assert.equal(readFileSync(join(out, 'build-manifest.json'), 'utf8'), before);
+  const foreign = tmp(); writeFileSync(join(foreign, 'keep.txt'), 'x');
+  assert.throws(() => writeOut(foreign, new Map([['a', Buffer.from('b')]])), /OUT_NOT_A_BUILD/);
+  assert.ok(existsSync(join(foreign, 'keep.txt')));
+  assert.equal(cli(['--catalog', d, '--check']).code, 7);
+  assert.equal(cli(['--catalog', d]).code, 2);
+});
+
+test('the public engine names no real merchant, domain or affiliate link', () => {
+  const words = [['sh', 'opee'].join(''), ['蝦', '皮'].join(''), ['shp', '.ee'].join(''), ['s.', 'sh'].join('')];
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
+  for (const f of [...walk(join(ROOT, 'select')), ...walk(join(ROOT, 'test'))]) {
+    const t = readFileSync(f, 'utf8').toLowerCase();
+    for (const w of words) assert.ok(!t.includes(w), `${f} contains a merchant reference`);
+  }
+});
+
+test('100 products render quickly', () => {
+  const t = performance.now();
+  const r = v(demoCatalog());
+  renderSite(r.site);
+  assert.ok(performance.now() - t < 1500);
+});

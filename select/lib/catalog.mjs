@@ -1,0 +1,139 @@
+// RN SELECT catalog rules (pure, no I/O). The public repository holds this engine only: no product, merchant
+// name, merchant domain or affiliate link lives here. The real catalog and the link policy (merchant name and
+// allowed link hosts) live in the private asset repository, which only the Owner account can write.
+//
+// Publication gate, in one place:
+//   release  — only status "verified" products, each with a link, a verification by OWNER or NOVA no older than
+//              VERIFY_MAX_DAYS, every check true, and media rights recorded. Any problem on a verified product fails
+//              the whole build (fail closed); draft/candidate/retired products are left out.
+//   preview  — verified + candidate products; candidates are labelled 樣本・未核實 and never get a clickable link.
+export const CATALOG_SCHEMA = 'rn-select-catalog/1';
+export const POLICY_SCHEMA = 'rn-select-policy/1';
+export const MAX_PRODUCTS = 200; // target is 100; headroom for retired entries
+export const MAX_CATEGORIES = 20;
+export const VERIFY_MAX_DAYS = 30;
+export const STATUSES = ['draft', 'candidate', 'verified', 'retired'];
+export const TYPES = ['traffic', 'conversion', 'revenue']; // internal (引流/成交/收益); never rendered to shoppers
+export const VERIFIERS = ['OWNER', 'NOVA'];
+export const CHECKS = ['link', 'spec', 'price', 'media'];
+export const LICENSE_BASES = ['own', 'permitted', 'licensed'];
+export const ID_RE = /^RS-\d{4}$/;
+export const CAT_RE = /^[a-z][a-z0-9-]{1,31}$/;
+export const ASSET_RE = /^assets\/[a-z0-9][a-z0-9_-]{0,63}\.(jpg|jpeg|png|webp|mp4)$/;
+export const HOST_RE = /^(?=.{4,63}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+const URLISH = /(https?:|www\.|:\/\/)/i;
+const CTRL = /[\u0000-\u001f\u007f\u2028\u2029]/;
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const keysOk = (o, req, opt = []) => Object.keys(o).every((k) => req.includes(k) || opt.includes(k)) && req.every((k) => k in o);
+export const isoOk = (s) => typeof s === 'string' && ISO_RE.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 19) === s.slice(0, 19);
+// Shopper-visible text: bounded, single line, no control characters and no embedded links (links come from link.url only).
+export const textOk = (s, max, min = 1) => typeof s === 'string' && s.trim() === s && [...s].length >= min && [...s].length <= max && !CTRL.test(s) && !URLISH.test(s);
+
+export function checkPolicy(p) {
+  const errs = [];
+  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'])) return { ok: false, errs: ['POLICY_SHAPE'] };
+  if (p.schema !== POLICY_SCHEMA) errs.push('POLICY_SCHEMA');
+  if (!textOk(p.merchantName, 12)) errs.push('POLICY_MERCHANT');
+  if (!Array.isArray(p.hosts) || p.hosts.length < 1 || p.hosts.length > 5 || !p.hosts.every((h) => typeof h === 'string' && HOST_RE.test(h)) || new Set(p.hosts).size !== p.hosts.length) errs.push('POLICY_HOSTS');
+  return { ok: !errs.length, errs };
+}
+
+// The only links the site ever renders: https, an exact allowed host, default port, no credentials, bounded length.
+export function linkOk(url, policy) {
+  if (typeof url !== 'string' || url.length > 300 || /[\s"'<>\\`]/.test(url)) return false;
+  let u; try { u = new URL(url); } catch { return false; }
+  return u.protocol === 'https:' && !u.username && !u.password && u.port === '' && policy.hosts.includes(u.hostname) && u.href === url;
+}
+
+function checkMedia(m, kind, errs, pre) {
+  const req = kind === 'image' ? ['src', 'alt', 'license'] : ['src', 'license'];
+  if (!isObj(m) || !keysOk(m, req, kind === 'video' ? ['poster'] : [])) { errs.push(`${pre}${kind.toUpperCase()}_SHAPE`); return; }
+  const ext = kind === 'image' ? /\.(jpg|jpeg|png|webp)$/ : /\.mp4$/;
+  if (typeof m.src !== 'string' || !ASSET_RE.test(m.src) || !ext.test(m.src)) errs.push(`${pre}${kind.toUpperCase()}_SRC`);
+  if (kind === 'image' && !textOk(m.alt, 60)) errs.push(`${pre}IMAGE_ALT`);
+  if (kind === 'video' && 'poster' in m && (typeof m.poster !== 'string' || !ASSET_RE.test(m.poster) || !/\.(jpg|jpeg|png|webp)$/.test(m.poster))) errs.push(`${pre}VIDEO_POSTER`);
+  const l = m.license;
+  if (!isObj(l) || !keysOk(l, ['basis', 'ref']) || !LICENSE_BASES.includes(l.basis) || !textOk(l.ref, 80)) errs.push(`${pre}${kind.toUpperCase()}_LICENSE`);
+}
+
+// Shape and content of one product, independent of mode.
+export function checkProduct(p, cats, policy) {
+  const errs = [];
+  const pre = `${isObj(p) && ID_RE.test(p.id ?? '') ? p.id : '?'}:`;
+  const req = ['id', 'status', 'name', 'category', 'type', 'tagline', 'highlights', 'addedAt'];
+  const opt = ['priceNote', 'image', 'video', 'link', 'verified', 'rank'];
+  if (!isObj(p) || !keysOk(p, req, opt)) return [`${pre}SHAPE`];
+  if (!ID_RE.test(p.id)) errs.push(`${pre}ID`);
+  if (!STATUSES.includes(p.status)) errs.push(`${pre}STATUS`);
+  if (!textOk(p.name, 40)) errs.push(`${pre}NAME`);
+  if (!cats.has(p.category)) errs.push(`${pre}CATEGORY`);
+  if (!TYPES.includes(p.type)) errs.push(`${pre}TYPE`);
+  if (!textOk(p.tagline, 60)) errs.push(`${pre}TAGLINE`);
+  if (!Array.isArray(p.highlights) || p.highlights.length > 5 || !p.highlights.every((h) => textOk(h, 40))) errs.push(`${pre}HIGHLIGHTS`);
+  if (!isoOk(p.addedAt)) errs.push(`${pre}ADDED_AT`);
+  if ('priceNote' in p && !textOk(p.priceNote, 30)) errs.push(`${pre}PRICE_NOTE`);
+  if ('rank' in p && !(Number.isInteger(p.rank) && p.rank >= 0 && p.rank <= 9999)) errs.push(`${pre}RANK`);
+  if ('image' in p) checkMedia(p.image, 'image', errs, pre);
+  if ('video' in p) checkMedia(p.video, 'video', errs, pre);
+  if ('link' in p && (!isObj(p.link) || !keysOk(p.link, ['url']) || !linkOk(p.link.url, policy))) errs.push(`${pre}LINK`);
+  if ('verified' in p) {
+    const v = p.verified;
+    if (!isObj(v) || !keysOk(v, ['by', 'at', 'checks']) || !VERIFIERS.includes(v.by) || !isoOk(v.at)
+      || !isObj(v.checks) || !keysOk(v.checks, CHECKS) || !CHECKS.every((c) => typeof v.checks[c] === 'boolean')) errs.push(`${pre}VERIFIED_SHAPE`);
+  }
+  return errs;
+}
+
+// Release readiness of a verified product (assumes checkProduct passed).
+export function releaseErrors(p, nowIso) {
+  const pre = `${p.id}:`;
+  const errs = [];
+  if (!p.link) errs.push(`${pre}RELEASE_NO_LINK`);
+  const v = p.verified;
+  if (!v) return [...errs, `${pre}RELEASE_NOT_VERIFIED`];
+  const now = Date.parse(nowIso);
+  const at = Date.parse(v.at);
+  if (at > now) errs.push(`${pre}RELEASE_VERIFIED_IN_FUTURE`);
+  if (at < Date.parse(p.addedAt)) errs.push(`${pre}RELEASE_VERIFIED_BEFORE_ADDED`);
+  if (now - at > VERIFY_MAX_DAYS * 86400e3) errs.push(`${pre}RELEASE_VERIFICATION_STALE`);
+  for (const c of CHECKS) if (v.checks[c] !== true) errs.push(`${pre}RELEASE_CHECK_${c.toUpperCase()}`);
+  return errs;
+}
+
+const order = (a, b) => (a.rank ?? 9999) - (b.rank ?? 9999) || Date.parse(b.addedAt) - Date.parse(a.addedAt) || a.id.localeCompare(b.id);
+
+// validate(catalog, policy, { mode, now }) → { ok, errs, site } where site is everything the renderer may use.
+export function validate(catalog, policy, { mode, now }) {
+  const errs = [];
+  if (!['release', 'preview'].includes(mode)) return { ok: false, errs: ['MODE'] };
+  if (!isoOk(now)) return { ok: false, errs: ['NOW'] };
+  const pol = checkPolicy(policy);
+  if (!pol.ok) return { ok: false, errs: pol.errs };
+  if (!isObj(catalog) || !keysOk(catalog, ['schema', 'updatedAt', 'categories', 'products'])) return { ok: false, errs: ['CATALOG_SHAPE'] };
+  if (catalog.schema !== CATALOG_SCHEMA) errs.push('CATALOG_SCHEMA');
+  if (!isoOk(catalog.updatedAt)) errs.push('CATALOG_UPDATED_AT');
+  const { categories, products } = catalog;
+  if (!Array.isArray(categories) || categories.length < 1 || categories.length > MAX_CATEGORIES) return { ok: false, errs: [...errs, 'CATEGORIES'] };
+  const cats = new Map();
+  for (const c of categories) {
+    if (!isObj(c) || !keysOk(c, ['id', 'name']) || !CAT_RE.test(c.id ?? '') || !textOk(c.name, 12) || cats.has(c.id)) { errs.push('CATEGORY_ENTRY'); continue; }
+    cats.set(c.id, c.name);
+  }
+  if (!Array.isArray(products) || products.length > MAX_PRODUCTS) return { ok: false, errs: [...errs, 'PRODUCTS'] };
+  const seen = new Set();
+  for (const p of products) {
+    const e = checkProduct(p, cats, policy);
+    if (isObj(p) && typeof p.id === 'string') { if (seen.has(p.id)) e.push(`${p.id}:DUPLICATE_ID`); seen.add(p.id); }
+    errs.push(...e);
+  }
+  if (errs.length) return { ok: false, errs };
+  const listed = products.filter((p) => p.status === 'verified' || (mode === 'preview' && p.status === 'candidate'));
+  for (const p of products.filter((x) => x.status === 'verified')) errs.push(...releaseErrors(p, now));
+  if (mode === 'release' && !listed.length) errs.push('RELEASE_EMPTY');
+  if (errs.length) return { ok: false, errs };
+  const items = listed.sort(order).map((p) => ({ ...p, live: p.status === 'verified' }));
+  const usedCats = categories.filter((c) => items.some((p) => p.category === c.id));
+  return { ok: true, errs: [], site: { mode, now, merchant: policy.merchantName, categories: usedCats, items } };
+}

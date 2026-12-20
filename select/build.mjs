@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// RN SELECT static site builder. Reads a catalog directory (catalog.json + policy.json + assets/) and writes a
+// complete static site. It never fetches anything and never deploys: the output is a folder.
+//   node select/build.mjs --catalog <dir> --out <dir> --mode preview|release [--now ISO]
+//   node select/build.mjs --catalog <dir> --check [--mode …]      → validate only, print a summary (for MAYA/NOVA)
+// Exit: 0 ok, 2 usage/read error, 7 catalog invalid (nothing written; an existing output is left untouched).
+// The output folder is replaced atomically, and only if it is empty or an earlier RN SELECT build.
+import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, realpathSync, renameSync, rmSync, readdirSync, copyFileSync } from 'node:fs';
+import { join, dirname, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { validate } from './lib/catalog.mjs';
+import { renderSite } from './lib/render.mjs';
+import { iconPng } from './lib/png.mjs';
+
+const APP = join(dirname(fileURLToPath(import.meta.url)), 'app');
+export const LIMITS = { image: 1.5 * 1024 * 1024, video: 20 * 1024 * 1024 };
+const MAGIC = {
+  png: (b) => b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+  jpg: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  webp: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+  mp4: (b) => b.subarray(4, 8).toString('latin1') === 'ftyp',
+};
+MAGIC.jpeg = MAGIC.jpg;
+
+// Every referenced asset must be a regular file (no symlink) inside <catalog>/assets, within size, with the right magic.
+export function checkAsset(catalogDir, rel, kind) {
+  const base = realpathSync(join(catalogDir, 'assets'));
+  const p = join(catalogDir, rel);
+  let st; try { st = lstatSync(p); } catch { return { ok: false, err: `ASSET_MISSING:${rel}` }; }
+  if (!st.isFile()) return { ok: false, err: `ASSET_NOT_FILE:${rel}` };
+  if (!realpathSync(p).startsWith(base + sep)) return { ok: false, err: `ASSET_OUTSIDE:${rel}` };
+  if (st.size > LIMITS[kind]) return { ok: false, err: `ASSET_TOO_LARGE:${rel}` };
+  const buf = readFileSync(p);
+  const ext = rel.split('.').pop();
+  if (!MAGIC[ext]?.(buf)) return { ok: false, err: `ASSET_TYPE:${rel}` };
+  return { ok: true, buf };
+}
+
+export function assetRefs(items) {
+  const refs = [];
+  for (const p of items) {
+    if (p.image) refs.push([p.image.src, 'image']);
+    if (p.video) { refs.push([p.video.src, 'video']); if (p.video.poster) refs.push([p.video.poster, 'image']); }
+  }
+  return refs;
+}
+
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+
+// build({ catalogDir, mode, now }) → { ok, errs, files: Map(path → Buffer), summary }
+export function build({ catalogDir, mode, now }) {
+  let catalog, policy;
+  try { catalog = JSON.parse(readFileSync(join(catalogDir, 'catalog.json'), 'utf8')); policy = JSON.parse(readFileSync(join(catalogDir, 'policy.json'), 'utf8')); }
+  catch { return { ok: false, code: 2, errs: ['READ_CATALOG_OR_POLICY'] }; }
+  const v = validate(catalog, policy, { mode, now });
+  if (!v.ok) return { ok: false, code: 7, errs: v.errs };
+  const files = new Map();
+  const errs = [];
+  for (const [rel, kind] of assetRefs(v.site.items)) {
+    if (files.has(rel)) continue;
+    const a = checkAsset(catalogDir, rel, kind);
+    if (a.ok) files.set(rel, a.buf); else errs.push(a.err);
+  }
+  if (errs.length) return { ok: false, code: 7, errs };
+  for (const { path, html } of renderSite(v.site)) files.set(path, Buffer.from(html));
+  files.set('assets/site.css', readFileSync(join(APP, 'site.css')));
+  files.set('assets/site.js', readFileSync(join(APP, 'site.js')));
+  files.set('assets/icon.png', iconPng(180));
+  files.set('robots.txt', Buffer.from(mode === 'release' ? 'User-agent: *\nAllow: /\n' : 'User-agent: *\nDisallow: /\n'));
+  const items = v.site.items;
+  const summary = { schema: 'rn-select-build/1', mode, generatedAt: now, listed: items.length, live: items.filter((p) => p.live).length, samples: items.filter((p) => !p.live).length, categories: v.site.categories.length };
+  const manifest = { ...summary, files: Object.fromEntries([...files].sort(([a], [b]) => a.localeCompare(b)).map(([p, b]) => [p, sha(b)])) };
+  files.set('build-manifest.json', Buffer.from(JSON.stringify(manifest, null, 1) + '\n'));
+  return { ok: true, code: 0, errs: [], files, summary };
+}
+
+export function writeOut(out, files) {
+  const dest = resolve(out);
+  if (existsSync(dest)) {
+    const entries = readdirSync(dest);
+    if (entries.length && !entries.includes('build-manifest.json')) throw new Error('OUT_NOT_A_BUILD');
+  }
+  const tmp = `${dest}.tmp-${process.pid}`;
+  rmSync(tmp, { recursive: true, force: true });
+  for (const [p, b] of files) { const f = join(tmp, p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); }
+  if (existsSync(dest)) rmSync(dest, { recursive: true });
+  renameSync(tmp, dest);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const arg = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+  const catalogDir = arg('--catalog');
+  const check = args.includes('--check');
+  const mode = arg('--mode') ?? (check ? 'release' : undefined);
+  const now = arg('--now') ?? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const out = arg('--out');
+  const say = (o, code) => { console.log(JSON.stringify(o)); process.exit(code); };
+  if (!catalogDir || !mode || (!check && !out)) say({ ok: false, code: 2, reason: 'USAGE' }, 2);
+  const r = build({ catalogDir, mode, now });
+  if (!r.ok) say({ ok: false, code: r.code, errs: r.errs.slice(0, 50), more: Math.max(0, r.errs.length - 50) }, r.code);
+  if (check) say({ ok: true, code: 0, ...r.summary }, 0);
+  try { writeOut(out, r.files); } catch (e) { say({ ok: false, code: 2, reason: e.message }, 2); }
+  say({ ok: true, code: 0, ...r.summary, files: r.files.size }, 0);
+}
