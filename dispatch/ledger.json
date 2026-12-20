@@ -55,6 +55,20 @@
       "commentId": 7880179801,
       "eventId": "D-20261220-001",
       "taskId": null
+    },
+    {
+      "at": "2026-12-20T04:05:40.313Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "7880100416",
+      "session": "cse_015a1nFnr5N5ahk3w4JRDV9Q",
+      "note": "",
+      "result": "claimed",
+      "commentId": 7880193842,
+      "eventId": "D-20261220-003",
+      "taskId": "RN-SH-0001-MKT-001",
+      "kind": "marketing-plan",
+      "retry": false
     }
   ]
 }
