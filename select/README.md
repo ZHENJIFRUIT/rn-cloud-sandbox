@@ -53,6 +53,20 @@ Release gate (fail closed): every `verified` product needs a link, a verificatio
 the future, and all four checks `true`; otherwise the whole build fails. A release with no verified product fails.
 Asset files must be regular files inside `assets/` (no symlinks) with the right file signature and size.
 
+`layout.json` (optional, updated independently of the catalogue) —
+`{ "schema": "rn-select-layout/1", "heroTitle"?, "heroSub"?, "recommend"?: [≤10 ids], "featured"?: [≤8 ids], "videos"?: [≤4 ids], "newCount"?: 0–12 }`.
+Unknown ids fail the build; ids not listed in the current mode (draft/retired, or a candidate in a release) and
+products without the needed image/video are left out and reported as `warnings`. Without a layout: recommend = first
+8 products with images, featured = first 4, videos = products with a video, new arrivals = 6 latest `addedAt`.
+
+Home page order: hero, category chips, search, 推薦好物 carousel (editorial, labelled 非銷量排行; auto-advances
+only without reduced-motion, pause button, stops on any touch/hover/focus), 新品上架, 本週精選, 推薦影片 (placeholder
+until a product with a rights-checked video is listed), 全部好物. While searching only the results grid shows.
+
+Reserved market fields (`market` `TW`, `currency` `TWD`, `lang` `zh-Hant-TW` on products and policy): validated and
+never shown; a release needs each product's market to equal the policy market (default `TW`). Nothing claims a
+link works in any other market.
+
 ## Working with MAYA's selection (in parallel)
 
 MAYA's duty output allows `.json`, so a dispatch can ask for `drafts/<event>/catalog-proposal.json` in this

@@ -88,16 +88,38 @@ const search = `<div class="search" data-search hidden>
 <p class="empty" data-empty hidden>找不到符合的好物，換個關鍵字試試。</p>
 </div>`;
 
+function carousel(list, site) {
+  if (list.length < 2) return '';
+  const slides = list.map((p, i) => `<li class="slide" id="slide-${i}"><a class="slide-link" href="p/${esc(p.id)}.html">${media(p, '', { big: i === 0 })}<span class="slide-cap"><span class="slide-name">${esc(p.name)}</span><span class="slide-tag">${esc(p.tagline)}</span></span>${p.live ? '' : '<span class="badge badge-sample">樣本・未核實</span>'}</a></li>`).join('');
+  return `<section class="section" data-hide-on-search aria-roledescription="carousel" aria-label="推薦好物">
+<div class="section-head"><h2 class="section-title">推薦好物</h2><button class="rail-toggle" type="button" data-rail-toggle hidden aria-pressed="false">暫停輪播</button></div>
+<p class="section-note">編輯挑選，非銷量排行。</p>
+<ul class="rail" data-rail>${slides}</ul>
+</section>`;
+}
+
+function videos(list, site) {
+  const body = list.length
+    ? `<ul class="vids">${list.map((p) => `<li><a class="vid" href="p/${esc(p.id)}.html">${p.video.poster ? `<img src="${esc(p.video.poster)}" alt="" loading="lazy" decoding="async">` : '<span class="vid-ph" aria-hidden="true"></span>'}<span class="vid-play" aria-hidden="true">▶</span><span class="vid-name">${esc(p.name)}</span></a></li>`).join('')}</ul>`
+    : '<div class="vid-empty"><span class="vid-play" aria-hidden="true">▶</span><p>推薦影片準備中</p><p class="muted">影片素材權利與商品一致性核對後才會上架。</p></div>';
+  return `<section class="section" data-hide-on-search><h2 class="section-title">推薦影片</h2>${body}</section>`;
+}
+
 export function renderHome(site) {
-  const featured = site.items.slice(0, 4);
+  const h = site.home;
+  const title = h.heroTitle ? esc(h.heroTitle) : '精選日常好物<br>一次看懂再下單';
+  const sub = h.heroSub ? esc(h.heroSub) : `共 ${site.items.length} 件好物，依分類整理；點進商品頁可前往${esc(site.merchant)}查看最新價格與規格。`;
   const body = `<section class="hero">
 <p class="eyebrow">CURATED BY RN</p>
-<h1>精選日常好物<br>一次看懂再下單</h1>
-<p class="hero-sub">共 ${site.items.length} 件好物，依分類整理；點進商品頁可前往${esc(site.merchant)}查看最新價格與規格。</p>
+<h1>${title}</h1>
+<p class="hero-sub">${sub}</p>
 </section>
 ${chips(site, '', null)}
 ${search}
-${featured.length >= 4 ? `<section class="section"><h2 class="section-title">本週精選</h2>${grid(featured, site, '', 'featured')}</section>` : ''}
+${carousel(h.recommend, site)}
+${h.fresh.length >= 2 ? `<section class="section" data-hide-on-search><h2 class="section-title">新品上架</h2>${grid(h.fresh, site, '', 'fresh')}</section>` : ''}
+${h.featured.length >= 2 ? `<section class="section" data-hide-on-search><h2 class="section-title">本週精選</h2>${grid(h.featured, site, '', 'featured')}</section>` : ''}
+${videos(h.videos, site)}
 <section class="section"><h2 class="section-title">全部好物</h2>${grid(site.items, site, '')}</section>`;
   return layout(site, { title: `${BRAND}｜${BRAND_ZH}`, depth: 0, body, desc: `${BRAND} ${BRAND_ZH}：精選日常好物，附清楚分潤揭露。`, current: 'home' });
 }

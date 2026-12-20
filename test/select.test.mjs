@@ -18,7 +18,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD = join(ROOT, 'select', 'build.mjs');
 const tmp = () => mkdtempSync(join(tmpdir(), 'rnsel-test-'));
 const clone = (o) => JSON.parse(JSON.stringify(o));
-const v = (cat, mode = 'release', pol = DEMO_POLICY, now = DEMO_NOW) => validate(cat, pol, { mode, now });
+const v = (cat, mode = 'release', pol = DEMO_POLICY, now = DEMO_NOW, layout = null) => validate(cat, pol, { mode, now, layout });
 const one = (patch = {}, base = demoCatalog().products[0]) => { const c = demoCatalog(); c.products = [{ ...clone(base), ...patch }]; return c; };
 const cli = (args) => { try { return { code: 0, out: JSON.parse(execFileSync('node', [BUILD, ...args], { encoding: 'utf8' })) }; } catch (e) { return { code: e.status, out: JSON.parse(e.stdout) }; } };
 
@@ -277,4 +277,62 @@ test('R4: the 404 page links from the deployment root, so it works at any URL', 
   for (const basePath of ['', 'rn/', '/rn', '//evil.example/', '/a/../', '/A/', 'https://x.example/']) {
     assert.deepEqual(build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW, basePath }).errs, ['BASE_PATH'], basePath);
   }
+});
+
+// ---- Preview v2: image-first home, new arrivals, pausable carousel, video section, layout, market fields ----
+import { checkLayout } from '../select/lib/catalog.mjs';
+import { DEMO_LAYOUT } from '../select/fixtures/make-demo.mjs';
+
+test('layout: validated separately; unknown ids fail, unlisted ids are skipped and reported', () => {
+  const c = demoCatalog();
+  assert.equal(checkLayout(null, c.products).ok, true);
+  assert.equal(checkLayout(DEMO_LAYOUT, c.products).ok, true);
+  for (const [bad, err] of [[{ ...DEMO_LAYOUT, x: 1 }, 'LAYOUT_SHAPE'], [{ ...DEMO_LAYOUT, schema: 'x' }, 'LAYOUT_SCHEMA'],
+    [{ ...DEMO_LAYOUT, recommend: Array.from({ length: 11 }, (_, i) => `RS-${String(i + 1).padStart(4, '0')}`) }, 'LAYOUT_RECOMMEND'],
+    [{ ...DEMO_LAYOUT, featured: ['RS-0001', 'RS-0001'] }, 'LAYOUT_FEATURED'], [{ ...DEMO_LAYOUT, newCount: 13 }, 'LAYOUT_NEW_COUNT'],
+    [{ ...DEMO_LAYOUT, heroTitle: 'https://x.example' }, 'LAYOUT_HERO_TITLE'], [{ ...DEMO_LAYOUT, videos: ['RS-9999'] }, 'LAYOUT_UNKNOWN_ID:RS-9999']]) {
+    assert.deepEqual(v(c, 'release', DEMO_POLICY, DEMO_NOW, bad).errs, [err], err);
+  }
+  // RS-0101 candidate, RS-0102 draft: skipped in release; candidate kept in preview.
+  const lay = { ...DEMO_LAYOUT, recommend: ['RS-0001', 'RS-0101', 'RS-0102'] };
+  const rel = v(c, 'release', DEMO_POLICY, DEMO_NOW, lay);
+  assert.deepEqual(rel.site.home.recommend.map((p) => p.id), ['RS-0001']);
+  assert.deepEqual(rel.warnings, ['LAYOUT_SKIPPED:RS-0101', 'LAYOUT_SKIPPED:RS-0102']);
+  const pre = v(c, 'preview', DEMO_POLICY, DEMO_NOW, lay);
+  assert.deepEqual(pre.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0101']);
+});
+
+test('home: carousel is pausable and labelled as editorial, new arrivals by date, video placeholder without verified video', () => {
+  const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, true, r.errs?.join());
+  const html = r.files.get('index.html').toString();
+  assert.ok(html.includes('aria-roledescription="carousel"') && html.includes('data-rail-toggle') && html.includes('暫停輪播'));
+  assert.ok(html.includes('編輯挑選，非銷量排行'));
+  assert.ok(!/熱銷|銷量第|最暢銷|排行榜/.test(html.replace('非銷量排行', '')));
+  assert.equal((html.match(/class="slide"/g) ?? []).length, 6);
+  assert.ok(html.includes('id="fresh"') && html.includes('推薦影片準備中'));
+  const fresh = [...html.slice(html.indexOf('id="fresh"')).matchAll(/href="p\/(RS-\d{4})\.html"/g)].slice(0, 6).map((m) => m[1]);
+  assert.deepEqual(fresh, ['RS-0018', 'RS-0037', 'RS-0056', 'RS-0075', 'RS-0094', 'RS-0017']);
+  assert.equal(r.summary.warnings.length, 0);
+});
+
+test('home: videos section lists only products with a video; carousel needs images', () => {
+  const c = demoCatalog();
+  c.products[2].video = { src: 'assets/clip.mp4', poster: 'assets/rs-0003.png', license: { basis: 'own', ref: 'x' } };
+  delete c.products[0].image;
+  const r = v(c, 'release', DEMO_POLICY, DEMO_NOW, { ...DEMO_LAYOUT, videos: ['RS-0003', 'RS-0004'] });
+  assert.deepEqual(r.site.home.videos.map((p) => p.id), ['RS-0003']);
+  assert.deepEqual(r.site.home.recommend.map((p) => p.id), ['RS-0002', 'RS-0003', 'RS-0004', 'RS-0005', 'RS-0006']);
+  assert.deepEqual(r.warnings, ['LAYOUT_SKIPPED:RS-0001', 'LAYOUT_SKIPPED:RS-0004']);
+});
+
+test('market fields are reserved: validated, never shown, release requires the policy market', () => {
+  assert.equal(v(one({ market: 'TW', currency: 'TWD', lang: 'zh-Hant-TW' })).ok, true);
+  assert.deepEqual(v(one({ market: 'tw' })).errs, ['RS-0001:MARKET']);
+  assert.deepEqual(v(one({ currency: 'NT$' })).errs, ['RS-0001:CURRENCY']);
+  assert.deepEqual(v(one({ market: 'MY' })).errs, ['RS-0001:RELEASE_MARKET_MISMATCH']);
+  assert.equal(v(one({ market: 'MY' }), 'release', { ...DEMO_POLICY, market: 'MY', currency: 'MYR' }).ok, true);
+  assert.deepEqual(checkPolicy({ ...DEMO_POLICY, market: 'Taiwan' }).errs, ['POLICY_MARKET']);
+  const html = renderSite(v(one({ market: 'TW', currency: 'TWD' })).site).map((p) => p.html).join('');
+  assert.ok(!html.includes('TWD'));
 });

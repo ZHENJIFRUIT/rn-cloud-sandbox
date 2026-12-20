@@ -77,6 +77,20 @@ const some = await evalJs(`({ visible: [...document.querySelectorAll('#grid .car
 await evalJs(`(() => { const i = document.getElementById('q'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
 const cleared = await evalJs(`[...document.querySelectorAll('#grid .card')].filter((c) => !c.hidden).length`);
 results.push({ page: 'search', ok: none.visible === 0 && none.empty && some.visible > 0 && some.visible <= home.cards && cleared === home.cards, term, none, some, cleared });
+// Carousel (home): the pause control exists and toggles; other sections hide while searching.
+const rail = await evalJs(`(async () => {
+  const b = document.querySelector('[data-rail-toggle]'); const r = document.querySelector('[data-rail]');
+  if (!r) return { present: false };
+  const before = { hidden: b.hidden, state: r.dataset.state, pressed: b.getAttribute('aria-pressed') };
+  b.click(); const after = { state: r.dataset.state, pressed: b.getAttribute('aria-pressed'), label: b.textContent };
+  const rect = b.getBoundingClientRect();
+  return { present: true, slides: r.children.length, before, after, tap: rect.height };
+})()`);
+await evalJs(`(() => { const i = document.getElementById('q'); i.value = 'zzzz-none'; i.dispatchEvent(new Event('input')); })()`);
+const extrasHidden = await evalJs(`[...document.querySelectorAll('[data-hide-on-search]')].every((e) => e.hidden)`);
+await evalJs(`(() => { const i = document.getElementById('q'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
+const extrasBack = await evalJs(`[...document.querySelectorAll('[data-hide-on-search]')].every((e) => !e.hidden)`);
+results.push({ page: 'carousel', ok: (!rail.present || (rail.before.hidden === false && rail.before.state === 'playing' && rail.after.state === 'paused' && rail.after.pressed === 'true' && rail.tap >= 44)) && extrasHidden && extrasBack, rail, extrasHidden, extrasBack });
 const catHref = await evalJs(`document.querySelectorAll('.chips .chip')[1]?.getAttribute('href')`);
 await visit('category', catHref, (r) => r.cards > 0 && r.cards <= home.cards);
 await visit('product', home.firstCard, (r) => r.btn && (r.btn.tag === 'A' ? r.btn.rel === 'sponsored noopener' && /^https:\/\//.test(r.btn.href) : r.btn.disabled === 'true') && r.btn.noteBelow);

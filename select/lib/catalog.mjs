@@ -33,10 +33,11 @@ export const textOk = (s, max, min = 1) => typeof s === 'string' && s.trim() ===
 
 export function checkPolicy(p) {
   const errs = [];
-  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'])) return { ok: false, errs: ['POLICY_SHAPE'] };
+  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'], ['market', 'currency', 'lang'])) return { ok: false, errs: ['POLICY_SHAPE'] };
   if (p.schema !== POLICY_SCHEMA) errs.push('POLICY_SCHEMA');
   if (!textOk(p.merchantName, 12)) errs.push('POLICY_MERCHANT');
   if (!Array.isArray(p.hosts) || p.hosts.length < 1 || p.hosts.length > 5 || !p.hosts.every((h) => typeof h === 'string' && HOST_RE.test(h)) || new Set(p.hosts).size !== p.hosts.length) errs.push('POLICY_HOSTS');
+  marketKeysOk(p, errs, 'POLICY_');
   return { ok: !errs.length, errs };
 }
 
@@ -63,7 +64,7 @@ export function checkProduct(p, cats, policy) {
   const errs = [];
   const pre = `${isObj(p) && ID_RE.test(p.id ?? '') ? p.id : '?'}:`;
   const req = ['id', 'status', 'name', 'category', 'type', 'tagline', 'highlights', 'addedAt'];
-  const opt = ['priceNote', 'image', 'video', 'link', 'verified', 'rank'];
+  const opt = ['priceNote', 'image', 'video', 'link', 'verified', 'rank', 'market', 'currency', 'lang'];
   if (!isObj(p) || !keysOk(p, req, opt)) return [`${pre}SHAPE`];
   if (!ID_RE.test(p.id)) errs.push(`${pre}ID`);
   if (!STATUSES.includes(p.status)) errs.push(`${pre}STATUS`);
@@ -75,6 +76,7 @@ export function checkProduct(p, cats, policy) {
   if (!isoOk(p.addedAt)) errs.push(`${pre}ADDED_AT`);
   if ('priceNote' in p && !textOk(p.priceNote, 30)) errs.push(`${pre}PRICE_NOTE`);
   if ('rank' in p && !(Number.isInteger(p.rank) && p.rank >= 0 && p.rank <= 9999)) errs.push(`${pre}RANK`);
+  marketKeysOk(p, errs, pre);
   if ('image' in p) checkMedia(p.image, 'image', errs, pre);
   if ('video' in p) checkMedia(p.video, 'video', errs, pre);
   if ('link' in p && (!isObj(p.link) || !keysOk(p.link, ['url']) || !linkOk(p.link.url, policy))) errs.push(`${pre}LINK`);
@@ -87,9 +89,10 @@ export function checkProduct(p, cats, policy) {
 }
 
 // Release readiness of a verified product (assumes checkProduct passed).
-export function releaseErrors(p, nowIso) {
+export function releaseErrors(p, nowIso, policy = {}) {
   const pre = `${p.id}:`;
   const errs = [];
+  if (p.market && p.market !== (policy.market ?? 'TW')) errs.push(`${pre}RELEASE_MARKET_MISMATCH`);
   if (!p.link) errs.push(`${pre}RELEASE_NO_LINK`);
   const v = p.verified;
   if (!v) return [...errs, `${pre}RELEASE_NOT_VERIFIED`];
@@ -105,8 +108,40 @@ export function releaseErrors(p, nowIso) {
 const order = (a, b) => (a.rank ?? 9999) - (b.rank ?? 9999) || Date.parse(b.addedAt) - Date.parse(a.addedAt) || a.id.localeCompare(b.id);
 
 // validate(catalog, policy, { mode, now }) → { ok, errs, site } where site is everything the renderer may use.
+// Reserved for later markets. Release requires a product's market to equal the policy market (default TW); nothing
+// is shown to shoppers and no claim is made that links work outside that market.
+export const MARKET_RE = /^[A-Z]{2}$/;
+export const CURRENCY_RE = /^[A-Z]{3}$/;
+export const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/;
+const marketKeysOk = (o, errs, pre) => {
+  if ('market' in o && !(typeof o.market === 'string' && MARKET_RE.test(o.market))) errs.push(`${pre}MARKET`);
+  if ('currency' in o && !(typeof o.currency === 'string' && CURRENCY_RE.test(o.currency))) errs.push(`${pre}CURRENCY`);
+  if ('lang' in o && !(typeof o.lang === 'string' && LANG_RE.test(o.lang))) errs.push(`${pre}LANG`);
+};
+
+// Layout (independent of the catalogue): which listed products the home page highlights, and its hero text.
+export const LAYOUT_SCHEMA = 'rn-select-layout/1';
+export const LAYOUT_LIMITS = { recommend: 10, featured: 8, videos: 4 };
+export function checkLayout(layout, products) {
+  if (layout == null) return { ok: true, errs: [], layout: {} };
+  const errs = [];
+  if (!isObj(layout) || !keysOk(layout, ['schema'], ['heroTitle', 'heroSub', 'recommend', 'featured', 'videos', 'newCount'])) return { ok: false, errs: ['LAYOUT_SHAPE'] };
+  if (layout.schema !== LAYOUT_SCHEMA) errs.push('LAYOUT_SCHEMA');
+  if ('heroTitle' in layout && !textOk(layout.heroTitle, 24)) errs.push('LAYOUT_HERO_TITLE');
+  if ('heroSub' in layout && !textOk(layout.heroSub, 80)) errs.push('LAYOUT_HERO_SUB');
+  if ('newCount' in layout && !(Number.isInteger(layout.newCount) && layout.newCount >= 0 && layout.newCount <= 12)) errs.push('LAYOUT_NEW_COUNT');
+  const ids = new Set(products.map((p) => p?.id));
+  for (const [k, max] of Object.entries(LAYOUT_LIMITS)) {
+    if (!(k in layout)) continue;
+    const a = layout[k];
+    if (!Array.isArray(a) || a.length > max || new Set(a).size !== a.length || !a.every((x) => typeof x === 'string' && ID_RE.test(x))) { errs.push(`LAYOUT_${k.toUpperCase()}`); continue; }
+    for (const x of a) if (!ids.has(x)) errs.push(`LAYOUT_UNKNOWN_ID:${x}`);
+  }
+  return { ok: !errs.length, errs, layout };
+}
+
 export const BASE_PATH_RE = /^\/([a-z0-9][a-z0-9-]{0,62}\/){0,3}$/;
-export function validate(catalog, policy, { mode, now, basePath = '/' }) {
+export function validate(catalog, policy, { mode, now, basePath = '/', layout = null }) {
   const errs = [];
   if (!['release', 'preview'].includes(mode)) return { ok: false, errs: ['MODE'] };
   if (typeof basePath !== 'string' || !BASE_PATH_RE.test(basePath)) return { ok: false, errs: ['BASE_PATH'] };
@@ -132,10 +167,24 @@ export function validate(catalog, policy, { mode, now, basePath = '/' }) {
   }
   if (errs.length) return { ok: false, errs };
   const listed = products.filter((p) => p.status === 'verified' || (mode === 'preview' && p.status === 'candidate'));
-  for (const p of products.filter((x) => x.status === 'verified')) errs.push(...releaseErrors(p, now));
+  for (const p of products.filter((x) => x.status === 'verified')) errs.push(...releaseErrors(p, now, policy));
   if (mode === 'release' && !listed.length) errs.push('RELEASE_EMPTY');
   if (errs.length) return { ok: false, errs };
+  const lay = checkLayout(layout, products);
+  if (!lay.ok) return { ok: false, errs: lay.errs };
   const items = listed.sort(order).map((p) => ({ ...p, live: p.status === 'verified' }));
   const usedCats = categories.filter((c) => items.some((p) => p.category === c.id));
-  return { ok: true, errs: [], site: { mode, now, basePath, merchant: policy.merchantName, categories: usedCats, items } };
+  const byId = new Map(items.map((p) => [p.id, p]));
+  // Layout ids that are not listed in this mode (draft/retired, or candidates in a release) are left out and reported.
+  const warnings = [];
+  const pick = (ids, ok = () => true) => ids.filter((id) => { const p = byId.get(id); if (p && ok(p)) return true; warnings.push(`LAYOUT_SKIPPED:${id}`); return false; }).map((id) => byId.get(id));
+  const L = lay.layout;
+  const home = {
+    heroTitle: L.heroTitle ?? null, heroSub: L.heroSub ?? null,
+    recommend: L.recommend ? pick(L.recommend, (p) => p.image) : items.filter((p) => p.image).slice(0, 8),
+    featured: L.featured ? pick(L.featured) : items.slice(0, 4),
+    videos: L.videos ? pick(L.videos, (p) => p.video) : items.filter((p) => p.video).slice(0, 4),
+    fresh: [...items].sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt) || a.id.localeCompare(b.id)).slice(0, L.newCount ?? 6),
+  };
+  return { ok: true, errs: [], warnings, site: { mode, now, basePath, merchant: policy.merchantName, categories: usedCats, items, home } };
 }
