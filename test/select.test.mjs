@@ -336,3 +336,102 @@ test('market fields are reserved: validated, never shown, release requires the p
   const html = renderSite(v(one({ market: 'TW', currency: 'TWD' })).site).map((p) => p.html).join('');
   assert.ok(!html.includes('TWD'));
 });
+
+// ---- V3 boutique redesign: prices, evidence-only 熱銷, AI image rule, hero image, disclosure placement ----
+import { AFFILIATE_NOTE, SECTION_NOTE, disclosureText } from '../select/lib/render.mjs';
+
+test('price: whole TWD amount, shown only on live products; candidates say 價格待核對; other currencies not shown', () => {
+  for (const bad of [0, 1.5, '199', 10000000]) assert.deepEqual(v(one({ price: bad })).errs, ['RS-0001:PRICE'], String(bad));
+  const c = demoCatalog();
+  c.products[100].price = 999; // candidate
+  const r = v(c, 'preview');
+  const pages = Object.fromEntries(renderSite(r.site).map((p) => [p.path, p.html]));
+  assert.ok(pages['p/RS-0001.html'].includes(`NT$${c.products[0].price.toLocaleString('en-US')}`));
+  assert.ok(pages['p/RS-0101.html'].includes('價格待核對') && !pages['p/RS-0101.html'].includes('NT$999'));
+  const usd = v(one({ currency: 'USD', price: 20 }));
+  assert.ok(!renderSite(usd.site).some((p) => /NT\$20\b|USD|\$20/.test(p.html)));
+});
+
+test('熱銷 needs recorded sales evidence by OWNER/NOVA, a live product and evidence no older than 30 days', () => {
+  const hot = { by: 'NOVA', at: '2026-12-15T00:00:00Z', basis: '商品頁顯示已售出數量，截圖存私有庫' };
+  for (const bad of [{ ...hot, by: 'MAYA' }, { ...hot, at: 'x' }, { ...hot, basis: 'https://x.example' }, { ...hot, extra: 1 }, 'yes']) {
+    assert.deepEqual(v(one({ hot: bad })).errs, ['RS-0001:HOT'], JSON.stringify(bad));
+  }
+  const show = (patch, mode = 'release', base) => { const r = v(one(patch, base), mode); return { r, html: renderSite(r.site).map((p) => p.html).join('') }; };
+  const ok = show({ hot });
+  assert.ok(ok.html.includes('badge-hot') && !ok.html.includes('截圖存私有庫'));
+  const stale = show({ hot: { ...hot, at: '2026-11-01T00:00:00Z' } });
+  assert.ok(!stale.html.includes('badge-hot'));
+  assert.deepEqual(stale.r.warnings, ['RS-0001:HOT_NOT_SHOWN']);
+  const future = show({ hot: { ...hot, at: '2026-12-30T00:00:00Z' } });
+  assert.ok(!future.html.includes('badge-hot'));
+  const cand = show({ hot }, 'preview', demoCatalog().products[100]);
+  assert.ok(!cand.html.includes('badge-hot'));
+});
+
+test('generated (AI) product images: labelled 示意圖 in preview, refused in release', () => {
+  const img = { ...demoCatalog().products[0].image, ai: true };
+  assert.deepEqual(v(one({ image: img })).errs, ['RS-0001:RELEASE_AI_PRODUCT_IMAGE']);
+  assert.deepEqual(v(one({ image: { ...img, ai: 'yes' } })).errs, ['RS-0001:IMAGE_AI']);
+  const pre = v(one({ image: img }, demoCatalog().products[100]), 'preview');
+  assert.equal(pre.ok, true, pre.errs?.join());
+  assert.ok(renderSite(pre.site).find((p) => p.path === 'p/RS-0101.html').html.includes('badge-ai'));
+});
+
+test('hero image: layout-controlled, rights recorded, asset checked; generated scenes are captioned; default scene has no product', () => {
+  const hi = { src: 'assets/hero-winter.jpg', alt: '冬日窗邊的生活情境', license: { basis: 'licensed', ref: 'stock licence #123' } };
+  for (const [bad, err] of [[{ ...hi, src: 'https://x.example/a.jpg' }, 'LAYOUT_HERO_IMAGE_SRC'], [{ ...hi, license: { basis: 'found', ref: 'x' } }, 'LAYOUT_HERO_IMAGE_LICENSE'],
+    [{ ...hi, src: 'assets/a.mp4' }, 'LAYOUT_HERO_IMAGE_SRC']]) {
+    assert.deepEqual(v(demoCatalog(), 'release', DEMO_POLICY, DEMO_NOW, { ...DEMO_LAYOUT, heroImage: bad }).errs, [err]);
+  }
+  assert.deepEqual(v(demoCatalog(), 'release', DEMO_POLICY, DEMO_NOW, { ...DEMO_LAYOUT, weeklyTheme: 'x'.repeat(17) }).errs, ['LAYOUT_WEEKLY_THEME']);
+  const dir = writeDemoDir();
+  writeFileSync(join(dir, 'layout.json'), JSON.stringify({ ...DEMO_LAYOUT, heroImage: hi }));
+  assert.deepEqual(build({ catalogDir: dir, mode: 'release', now: DEMO_NOW }).errs, ['ASSET_MISSING:assets/hero-winter.jpg']);
+  writeFileSync(join(dir, 'assets', 'hero-winter.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]));
+  const r = build({ catalogDir: dir, mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, true, r.errs?.join());
+  assert.ok(r.files.has('assets/hero-winter.jpg') && r.files.get('index.html').toString().includes('src="assets/hero-winter.jpg"'));
+  assert.ok(!r.files.get('index.html').toString().includes('情境示意圖'));
+  writeFileSync(join(dir, 'layout.json'), JSON.stringify({ ...DEMO_LAYOUT, heroImage: { ...hi, ai: true } }));
+  assert.ok(build({ catalogDir: dir, mode: 'release', now: DEMO_NOW }).files.get('index.html').toString().includes('情境示意圖，非實際商品'));
+  const plain = renderSite(v(demoCatalog()).site)[0].html;
+  const heroHtml = plain.slice(plain.indexOf('<section class="hero">'), plain.indexOf('</section>'));
+  assert.ok(heroHtml.includes('hero-art') && !heroHtml.includes('<img'));
+});
+
+test('disclosure placement: no home banner; short note on product sections; standard sentence at every buy button; full text in every footer', () => {
+  const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW });
+  assert.equal(r.ok, true, r.errs?.join());
+  const full = disclosureText(DEMO_POLICY.merchantName);
+  for (const [path, buf] of r.files) {
+    if (!path.endsWith('.html')) continue;
+    const html = buf.toString();
+    assert.ok(!html.includes('disclosure-strip'), path);
+    const foot = html.slice(html.indexOf('<footer'));
+    assert.ok(foot.includes(full) && foot.includes('disclosure.html'), path);
+    if (path.startsWith('p/')) {
+      const ctas = [...html.matchAll(/rel="sponsored noopener"[^>]*>[^<]*<\/a>(<p class="(buy|sticky)-note"[^>]*>[^<]*)/g)];
+      assert.equal(ctas.length, 2, path);
+      assert.ok(ctas[0][1].includes(AFFILIATE_NOTE) && ctas[1][1].includes('此為分潤連結'), path);
+    }
+  }
+  const home = r.files.get('index.html').toString();
+  const main = home.slice(home.indexOf('<main'), home.indexOf('</main>'));
+  assert.ok(!main.includes(full));
+  // carousel, 新品上架, MAYA 本週精選, 全部好物
+  assert.equal(main.split(SECTION_NOTE).length - 1, 4);
+  assert.ok(main.includes('MAYA 本週精選') && main.includes('本週主題：冬日小確幸') && main.includes('探索更多'));
+  assert.ok(main.includes('探索今日好物') && main.includes('href="#all"') && main.includes('id="all"'));
+});
+
+test('新品 badge only for items added in the last 14 days', () => {
+  const r = v(demoCatalog());
+  const isNew = r.site.items.filter((p) => p.isNew).map((p) => p.addedAt.slice(0, 10));
+  assert.ok(isNew.length > 0 && isNew.every((d) => d >= '2026-12-07' && d <= '2026-12-21'));
+  const html = renderSite(r.site)[0].html;
+  const old = r.site.items.find((p) => !p.isNew).id;
+  const card = html.slice(html.indexOf(`href="p/${old}.html"`), html.indexOf('</li>', html.indexOf(`href="p/${old}.html"`)));
+  assert.ok(!card.includes('badge-new'));
+  assert.deepEqual(v(one({ addedAt: '2026-12-25T00:00:00Z', verified: { ...demoCatalog().products[0].verified, at: '2026-12-26T00:00:00Z' } })).errs, ['RS-0001:RELEASE_VERIFIED_IN_FUTURE']);
+});

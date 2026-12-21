@@ -49,8 +49,9 @@ export function checkAsset(catalogDir, rel, kind) {
   return { ok: true, buf };
 }
 
-export function assetRefs(items) {
+export function assetRefs(items, home = {}) {
   const refs = [];
+  if (home.heroImage) refs.push([home.heroImage.src, 'image']);
   for (const p of items) {
     if (p.image) refs.push([p.image.src, 'image']);
     if (p.video) { refs.push([p.video.src, 'video']); if (p.video.poster) refs.push([p.video.poster, 'image']); }
@@ -72,7 +73,7 @@ export function build({ catalogDir, mode, now, basePath = '/' }) {
   if (!v.ok) return { ok: false, code: 7, errs: v.errs };
   const files = new Map();
   const errs = [];
-  for (const [rel, kind] of assetRefs(v.site.items)) {
+  for (const [rel, kind] of assetRefs(v.site.items, v.site.home)) {
     if (files.has(rel)) continue;
     const a = checkAsset(catalogDir, rel, kind);
     if (a.ok) files.set(rel, a.buf); else errs.push(a.err);

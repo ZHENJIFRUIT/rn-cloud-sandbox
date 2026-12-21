@@ -81,3 +81,18 @@ Zero-cost options: (1) a separate public repository holding only the built folde
 (2) Cloudflare Pages direct upload (needs a Cloudflare account). Either is a new account/resource and needs Owner
 approval. A published release build necessarily shows the verified products and their affiliate links — that is
 the store; nothing else from the private repository is included.
+
+## V3 boutique standard (Owner/NOVA 2026-12-21)
+
+- Palette: forest `#163D35`, champagne `#E8D7AE`, warm ivory `#F7F5EF`, quality black `#242424` (contrast in `app/site.css`).
+- Home order: brand band → lifestyle hero (headline, 探索今日好物) → categories + search → 推薦好物 carousel → 新品上架 →
+  MAYA 本週精選 (optional `weeklyTheme`) → 推薦影片 → 全部好物. Phones: two-column cards; 3/4 columns on wider screens.
+- Hero image: `layout.json` `heroImage` `{src, alt, license, ai?}` (asset checked like product media). `ai: true` is
+  captioned 情境示意圖，非實際商品. Without one, a drawn brand scene that shows no product is used.
+- Cards: image, short name, one selling point (`tagline`), price. `price` (whole TWD) is shown on live products only;
+  candidates show 價格待核對. Other currencies are reserved and not shown.
+- Badges only from data: 熱銷 needs `hot` `{by: OWNER|NOVA, at, basis}` no older than 30 days on a live product (basis
+  stays internal); 新品 = added in the last 14 days; 示意圖 = `image.ai` (release refuses AI product images).
+- Disclosure: no home banner; short note on each product section; the standard sentence
+  「此為分潤連結，透過此連結購買，我們可能獲得佣金。」 directly under every buy button and on the sticky buy bar; full
+  disclosure in every footer and on disclosure.html. Stricter market or platform rules take precedence.

@@ -12,6 +12,7 @@ export const POLICY_SCHEMA = 'rn-select-policy/1';
 export const MAX_PRODUCTS = 200; // target is 100; headroom for retired entries
 export const MAX_CATEGORIES = 20;
 export const VERIFY_MAX_DAYS = 30;
+export const NEW_DAYS = 14;
 export const STATUSES = ['draft', 'candidate', 'verified', 'retired'];
 export const TYPES = ['traffic', 'conversion', 'revenue']; // internal (引流/成交/收益); never rendered to shoppers
 export const VERIFIERS = ['OWNER', 'NOVA'];
@@ -50,10 +51,12 @@ export function linkOk(url, policy) {
 
 function checkMedia(m, kind, errs, pre) {
   const req = kind === 'image' ? ['src', 'alt', 'license'] : ['src', 'license'];
-  if (!isObj(m) || !keysOk(m, req, kind === 'video' ? ['poster'] : [])) { errs.push(`${pre}${kind.toUpperCase()}_SHAPE`); return; }
+  if (!isObj(m) || !keysOk(m, req, kind === 'video' ? ['poster'] : ['ai'])) { errs.push(`${pre}${kind.toUpperCase()}_SHAPE`); return; }
   const ext = kind === 'image' ? /\.(jpg|jpeg|png|webp)$/ : /\.mp4$/;
   if (typeof m.src !== 'string' || !ASSET_RE.test(m.src) || !ext.test(m.src)) errs.push(`${pre}${kind.toUpperCase()}_SRC`);
   if (kind === 'image' && !textOk(m.alt, 60)) errs.push(`${pre}IMAGE_ALT`);
+  // ai: true marks a generated image. Allowed only as a labelled scene (hero, preview); never as a released product photo.
+  if (kind === 'image' && 'ai' in m && typeof m.ai !== 'boolean') errs.push(`${pre}IMAGE_AI`);
   if (kind === 'video' && 'poster' in m && (typeof m.poster !== 'string' || !ASSET_RE.test(m.poster) || !/\.(jpg|jpeg|png|webp)$/.test(m.poster))) errs.push(`${pre}VIDEO_POSTER`);
   const l = m.license;
   if (!isObj(l) || !keysOk(l, ['basis', 'ref']) || !LICENSE_BASES.includes(l.basis) || !textOk(l.ref, 80)) errs.push(`${pre}${kind.toUpperCase()}_LICENSE`);
@@ -64,7 +67,7 @@ export function checkProduct(p, cats, policy) {
   const errs = [];
   const pre = `${isObj(p) && ID_RE.test(p.id ?? '') ? p.id : '?'}:`;
   const req = ['id', 'status', 'name', 'category', 'type', 'tagline', 'highlights', 'addedAt'];
-  const opt = ['priceNote', 'image', 'video', 'link', 'verified', 'rank', 'market', 'currency', 'lang'];
+  const opt = ['priceNote', 'price', 'hot', 'image', 'video', 'link', 'verified', 'rank', 'market', 'currency', 'lang'];
   if (!isObj(p) || !keysOk(p, req, opt)) return [`${pre}SHAPE`];
   if (!ID_RE.test(p.id)) errs.push(`${pre}ID`);
   if (!STATUSES.includes(p.status)) errs.push(`${pre}STATUS`);
@@ -75,6 +78,13 @@ export function checkProduct(p, cats, policy) {
   if (!Array.isArray(p.highlights) || p.highlights.length > 5 || !p.highlights.every((h) => textOk(h, 40))) errs.push(`${pre}HIGHLIGHTS`);
   if (!isoOk(p.addedAt)) errs.push(`${pre}ADDED_AT`);
   if ('priceNote' in p && !textOk(p.priceNote, 30)) errs.push(`${pre}PRICE_NOTE`);
+  // price: whole units of the product currency (default TWD); shown only on live products, whose price check is true.
+  if ('price' in p && !(Number.isInteger(p.price) && p.price >= 1 && p.price <= 9999999)) errs.push(`${pre}PRICE`);
+  // hot: the only way to show 熱銷. Evidence of sales recorded by OWNER/NOVA; the basis text is kept internal.
+  if ('hot' in p) {
+    const h = p.hot;
+    if (!isObj(h) || !keysOk(h, ['by', 'at', 'basis']) || !VERIFIERS.includes(h.by) || !isoOk(h.at) || !textOk(h.basis, 80)) errs.push(`${pre}HOT`);
+  }
   if ('rank' in p && !(Number.isInteger(p.rank) && p.rank >= 0 && p.rank <= 9999)) errs.push(`${pre}RANK`);
   marketKeysOk(p, errs, pre);
   if ('image' in p) checkMedia(p.image, 'image', errs, pre);
@@ -101,6 +111,7 @@ export function releaseErrors(p, nowIso, policy = {}) {
   if (at > now) errs.push(`${pre}RELEASE_VERIFIED_IN_FUTURE`);
   if (at < Date.parse(p.addedAt)) errs.push(`${pre}RELEASE_VERIFIED_BEFORE_ADDED`);
   if (now - at > VERIFY_MAX_DAYS * 86400e3) errs.push(`${pre}RELEASE_VERIFICATION_STALE`);
+  if (p.image?.ai === true) errs.push(`${pre}RELEASE_AI_PRODUCT_IMAGE`);
   for (const c of CHECKS) if (v.checks[c] !== true) errs.push(`${pre}RELEASE_CHECK_${c.toUpperCase()}`);
   return errs;
 }
@@ -125,10 +136,12 @@ export const LAYOUT_LIMITS = { recommend: 10, featured: 8, videos: 4 };
 export function checkLayout(layout, products) {
   if (layout == null) return { ok: true, errs: [], layout: {} };
   const errs = [];
-  if (!isObj(layout) || !keysOk(layout, ['schema'], ['heroTitle', 'heroSub', 'recommend', 'featured', 'videos', 'newCount'])) return { ok: false, errs: ['LAYOUT_SHAPE'] };
+  if (!isObj(layout) || !keysOk(layout, ['schema'], ['heroTitle', 'heroSub', 'heroImage', 'weeklyTheme', 'recommend', 'featured', 'videos', 'newCount'])) return { ok: false, errs: ['LAYOUT_SHAPE'] };
   if (layout.schema !== LAYOUT_SCHEMA) errs.push('LAYOUT_SCHEMA');
   if ('heroTitle' in layout && !textOk(layout.heroTitle, 24)) errs.push('LAYOUT_HERO_TITLE');
   if ('heroSub' in layout && !textOk(layout.heroSub, 80)) errs.push('LAYOUT_HERO_SUB');
+  if ('heroImage' in layout) checkMedia(layout.heroImage, 'image', errs, 'LAYOUT_HERO_');
+  if ('weeklyTheme' in layout && !textOk(layout.weeklyTheme, 16)) errs.push('LAYOUT_WEEKLY_THEME');
   if ('newCount' in layout && !(Number.isInteger(layout.newCount) && layout.newCount >= 0 && layout.newCount <= 12)) errs.push('LAYOUT_NEW_COUNT');
   const ids = new Set(products.map((p) => p?.id));
   for (const [k, max] of Object.entries(LAYOUT_LIMITS)) {
@@ -172,15 +185,28 @@ export function validate(catalog, policy, { mode, now, basePath = '/', layout = 
   if (errs.length) return { ok: false, errs };
   const lay = checkLayout(layout, products);
   if (!lay.ok) return { ok: false, errs: lay.errs };
-  const items = listed.sort(order).map((p) => ({ ...p, live: p.status === 'verified' }));
+  const nowMs = Date.parse(now);
+  const warnings = [];
+  const items = listed.sort(order).map((p) => {
+    const live = p.status === 'verified';
+    // 熱銷 needs a live product and sales evidence no older than VERIFY_MAX_DAYS; otherwise it is not shown.
+    const hotAge = p.hot ? nowMs - Date.parse(p.hot.at) : NaN;
+    const hot = live && hotAge >= 0 && hotAge <= VERIFY_MAX_DAYS * 86400e3;
+    if (p.hot && !hot) warnings.push(`${p.id}:HOT_NOT_SHOWN`);
+    // 新品 only for items added in the last NEW_DAYS (and not in the future).
+    const age = nowMs - Date.parse(p.addedAt);
+    const isNew = age >= 0 && age <= NEW_DAYS * 86400e3;
+    // Prices are shown for live products only, and only in TWD for now (other markets are reserved, not rendered).
+    const showPrice = live && 'price' in p && (p.currency ?? policy.currency ?? 'TWD') === 'TWD';
+    return { ...p, live, hot, isNew, showPrice };
+  });
   const usedCats = categories.filter((c) => items.some((p) => p.category === c.id));
   const byId = new Map(items.map((p) => [p.id, p]));
   // Layout ids that are not listed in this mode (draft/retired, or candidates in a release) are left out and reported.
-  const warnings = [];
   const pick = (ids, ok = () => true) => ids.filter((id) => { const p = byId.get(id); if (p && ok(p)) return true; warnings.push(`LAYOUT_SKIPPED:${id}`); return false; }).map((id) => byId.get(id));
   const L = lay.layout;
   const home = {
-    heroTitle: L.heroTitle ?? null, heroSub: L.heroSub ?? null,
+    heroTitle: L.heroTitle ?? null, heroSub: L.heroSub ?? null, heroImage: L.heroImage ?? null, weeklyTheme: L.weeklyTheme ?? null,
     recommend: L.recommend ? pick(L.recommend, (p) => p.image) : items.filter((p) => p.image).slice(0, 8),
     featured: L.featured ? pick(L.featured) : items.slice(0, 4),
     videos: L.videos ? pick(L.videos, (p) => p.video) : items.filter((p) => p.video).slice(0, 4),

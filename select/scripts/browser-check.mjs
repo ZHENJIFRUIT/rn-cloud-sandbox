@@ -50,10 +50,12 @@ const probe = `(() => {
   const cards = [...document.querySelectorAll('#grid .card')];
   const btn = document.querySelector('.buy .btn');
   return { title: document.title, scrollWidth: de.scrollWidth, clientWidth: de.clientWidth, small,
-    disclosure: !!document.querySelector('.disclosure-strip') && vis(document.querySelector('.disclosure-strip')),
+    // Full disclosure in the footer of every page; no large banner; standard sentence under the buy button.
+    disclosure: !!document.querySelector('.footer-disclosure') && vis(document.querySelector('.footer-disclosure')) && !document.querySelector('.disclosure-strip'),
+    hero: !!document.querySelector('.hero h1'), sectionNotes: document.querySelectorAll('main .section-note').length,
     cards: cards.length, visibleCards: cards.filter((c) => !c.hidden).length, searchShown: !!document.querySelector('[data-search]:not([hidden])'),
     firstCard: document.querySelector('#grid .card-link')?.getAttribute('href') ?? null,
-    btn: btn ? { tag: btn.tagName, href: btn.getAttribute('href'), rel: btn.getAttribute('rel'), disabled: btn.getAttribute('aria-disabled'), noteBelow: !!btn.nextElementSibling?.matches('.buy-note') } : null,
+    btn: btn ? { tag: btn.tagName, href: btn.getAttribute('href'), rel: btn.getAttribute('rel'), disabled: btn.getAttribute('aria-disabled'), noteBelow: !!btn.nextElementSibling?.matches('.buy-note') && btn.nextElementSibling.textContent.includes('此為分潤連結，透過此連結購買，我們可能獲得佣金。') } : null,
     preview: !!document.querySelector('.preview-bar') };
 })()`;
 const results = [];
@@ -67,7 +69,7 @@ async function visit(name, path, check) {
   writeFileSync(join(outDir, `${name}.png`), Buffer.from(s.result.data, 'base64'));
   return r;
 }
-const home = await visit('home', 'index.html', (r) => r.cards > 0 && r.searchShown && (expectLive == null || r.cards === Number(expectLive) || r.preview));
+const home = await visit('home', 'index.html', (r) => r.cards > 0 && r.hero && r.sectionNotes >= 1 && r.searchShown && (expectLive == null || r.cards === Number(expectLive) || r.preview));
 // Search: type a term that matches a subset, then clear it.
 const term = await evalJs(`document.querySelector('#grid .card')?.dataset.hay.split(' ')[1] ?? ''`);
 await evalJs(`(() => { const i = document.getElementById('q'); i.value = ${JSON.stringify('zzzz-none')}; i.dispatchEvent(new Event('input')); })()`);
