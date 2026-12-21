@@ -413,7 +413,7 @@ test('disclosure placement: no home banner; short note on product sections; stan
     if (path.startsWith('p/')) {
       const ctas = [...html.matchAll(/rel="sponsored noopener"[^>]*>[^<]*<\/a>(<p class="(buy|sticky)-note"[^>]*>[^<]*)/g)];
       assert.equal(ctas.length, 2, path);
-      assert.ok(ctas[0][1].includes(AFFILIATE_NOTE) && ctas[1][1].includes('此為分潤連結'), path);
+      assert.ok(ctas.every((c) => c[1].includes(AFFILIATE_NOTE)), path);
     }
   }
   const home = r.files.get('index.html').toString();

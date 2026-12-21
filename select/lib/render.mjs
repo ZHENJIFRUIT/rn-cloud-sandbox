@@ -207,7 +207,7 @@ ${video}
 <div class="buy">${cta}<p class="buy-note" role="note">${AFFILIATE_NOTE}價格、規格與庫存以${m}商品頁為準。</p>${checked}</div>
 </div>
 </article>
-${p.live ? `<div class="sticky-buy"><a class="btn" href="${esc(p.link.url)}" rel="sponsored noopener" target="_blank">前往${m}查看</a><p class="sticky-note">此為分潤連結・價格以商品頁為準</p></div>` : ''}`;
+${p.live ? `<div class="sticky-buy"><a class="btn" href="${esc(p.link.url)}" rel="sponsored noopener" target="_blank">前往${m}查看</a><p class="sticky-note">${AFFILIATE_NOTE}</p></div>` : ''}`;
   return layout(site, { title: `${p.name}｜${BRAND}`, depth: 1, body, desc: `${p.name}：${p.tagline}` });
 }
 
