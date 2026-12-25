@@ -21,7 +21,7 @@
 // Global: --dry-run (show the result, write nothing), --now <ISO> (clock for checks; default now).
 // INTAKE (JSON): { "name", "category", "link", "tagline", "highlights": [..], "price"?, "priceAt"? (ISO or YYYY-MM-DD),
 //   "priceNote"?, "type"? (default conversion), "rank"?, "image"? { "file", "alt", "basis", "ref" } }
-import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -73,7 +73,7 @@ function importImage(dir, id, file) {
   if (!MAGIC[ext](buf)) fail(`file content is not ${ext}: ${file}`);
   // Named by content: an import never overwrites a different file (one another product, poster or the hero may use).
   const src = `assets/${id.toLowerCase()}-${createHash('sha256').update(buf).digest('hex').slice(0, 12)}.${ext}`;
-  return { src, apply: () => copyFileSync(file, join(dir, src)), pending: src };
+  return { src, apply: () => { mkdirSync(join(dir, 'assets'), { recursive: true }); copyFileSync(file, join(dir, src)); }, pending: src };
 }
 function imageEntry(alt, basis, ref, src) {
   if (!alt) fail('image needs --alt');

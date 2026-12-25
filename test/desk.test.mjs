@@ -1,7 +1,7 @@
 // Product desk + public scan tests. Synthetic TEST data only (fictional merchant on a reserved example host).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -104,6 +104,16 @@ test('desk R3 (CODEX): replacing a photo shared with another product never chang
   const after = cat(d);
   assert.notEqual(after.products[0].image.src, shared);
   assert.equal(after.products[2].image.src, shared); assert.equal(after.products[2].status, 'verified');
+});
+
+test('desk R4 (CODEX): an icon-only catalogue without an assets folder can take its first photo', () => {
+  const { d, ids } = setup();
+  const c = cat(d); for (const p of c.products) { delete p.image; delete p.video; } writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  rmSync(join(d, 'assets'), { recursive: true });
+  writeFileSync(join(d, 'f.png'), png(2, 2, () => [5, 5, 5]));
+  const r = desk(d, 'image', ids[0], join(d, 'f.png'), '--alt', '第一張', '--basis', 'own', '--ref', 'TEST');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(existsSync(join(d, cat(d).products[0].image.src)));
 });
 
 test('scan-public: built demo site is clean; a stray e-mail, foreign host, key or denied word fails', () => {
