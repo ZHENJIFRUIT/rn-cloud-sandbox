@@ -73,6 +73,23 @@ test('desk: changing a vouched fact clears the verification and the home slots; 
   r = desk(d, 'set', ids[1], 'name=dry', '--dry-run'); assert.equal(r.code, 0); assert.notEqual(cat(d).products[1].name, 'dry');
 });
 
+test('desk R1 (CODEX): replacing or removing a photo clears the verification; a verify whose asset would not build is refused', () => {
+  const { d, ids } = setup();
+  writeFileSync(join(d, 'n.png'), png(3, 3, () => [1, 2, 3]));
+  let r = desk(d, 'image', ids[1], join(d, 'n.png'), '--alt', '新照片', '--basis', 'permitted', '--ref', 'TEST owner supplied');
+  assert.equal(r.code, 0, r.out);
+  let p = cat(d).products[1];
+  assert.equal(p.status, 'candidate'); assert.equal(p.verified, undefined);
+  r = desk(d, 'verify', ids[2], '--by', 'OWNER'); assert.equal(r.code, 0, r.out);
+  r = desk(d, 'noimage', ids[2]); assert.equal(r.code, 0, r.out);
+  assert.equal(cat(d).products[2].status, 'candidate');
+  // A candidate whose photo file is missing: verifying it would break the next build → refused, nothing written.
+  const c = cat(d); c.products[1].image.src = 'assets/gone.png'; writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  r = desk(d, 'verify', ids[1], '--by', 'OWNER');
+  assert.equal(r.code, 7, r.out); assert.match(r.out, /ASSET_MISSING:assets\/gone\.png/);
+  assert.equal(cat(d).products[1].status, 'candidate');
+});
+
 test('scan-public: built demo site is clean; a stray e-mail, foreign host, key or denied word fails', () => {
   const { d } = setup();
   const pol = { ...DEMO_POLICY, contact: 'hello@rn.example', analytics: { provider: 'cloudflare', token: '0123456789abcdef0123456789abcdef' } };
@@ -85,7 +102,7 @@ test('scan-public: built demo site is clean; a stray e-mail, foreign host, key o
   assert.ok(r.out.externalUrls.some((u) => u.includes('cloudflareinsights')));
   writeFileSync(join(d, 'deny.txt'), '\uFEFF分潤率\n');
   assert.equal(scan('--deny', join(d, 'deny.txt')).code, 0);
-  for (const bad of ['owner@private.example', 'https://tracker.example/p.js', 'ghp_abcdefghijklmnopqrstuvwxyz0123', '分潤率 7%', '0912-345-678']) {
+  for (const bad of ['{"api_key":"this-is-a-private-credential"}', '{"password": "private-password-value"}', "{'client_secret':'abcdefgh'}", 'owner@private.example', 'https://tracker.example/p.js', 'ghp_abcdefghijklmnopqrstuvwxyz0123', '分潤率 7%', '0912-345-678']) {
     writeFileSync(join(out, 'x.txt'), bad);
     assert.equal(scan('--deny', join(d, 'deny.txt')).code, 1, bad);
   }

@@ -23,7 +23,7 @@ const hostsOk = new Set([...(policy.hosts ?? []), ...CF]);
 // Namespaces that appear inside inline SVG and are not requests.
 const NS = new Set(['www.w3.org']);
 const SECRET = [/ghp_[A-Za-z0-9]{20,}/, /github_pat_[A-Za-z0-9_]{20,}/, /\bsk-[A-Za-z0-9]{20,}/, /AKIA[0-9A-Z]{16}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/, /AIza[0-9A-Za-z_-]{35}/, /\b(pass(word)?|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*['"][^'"]{6,}/i];
+  /xox[baprs]-[A-Za-z0-9-]{10,}/, /AIza[0-9A-Za-z_-]{35}/, /\b(pass(word)?|secret|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)["']?\s*[:=]\s*['"][^'"]{6,}/i];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/g;
 const PHONE = /(?<![\d.])(09\d{2}[- ]?\d{3}[- ]?\d{3}|\+886[- ]?\d{1,2}[- ]?\d{3,4}[- ]?\d{3,4})(?!\d)/g;
 const URL_RE = /https?:\/\/[^\s"'<>);\\]+/g;

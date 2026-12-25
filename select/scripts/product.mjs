@@ -25,7 +25,7 @@ import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lsta
 import { join, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validate, ICONS, TYPES, LICENSE_BASES, CHECKS, ID_RE, isoOk, LAYOUT_LIMITS, VERIFY_MAX_DAYS } from '../lib/catalog.mjs';
-import { LIMITS } from '../build.mjs';
+import { LIMITS, checkAsset, assetRefs } from '../build.mjs';
 
 const MAGIC = {
   png: (b) => b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -70,7 +70,7 @@ function importImage(dir, id, file) {
   if (st.size > LIMITS.image) fail(`image over ${LIMITS.image} bytes: ${file}`);
   if (!MAGIC[ext](readFileSync(file))) fail(`file content is not ${ext}: ${file}`);
   const src = `assets/${id.toLowerCase()}.${ext}`;
-  return { src, apply: () => copyFileSync(file, join(dir, src)) };
+  return { src, apply: () => copyFileSync(file, join(dir, src)), pending: src };
 }
 function imageEntry(alt, basis, ref, src) {
   if (!alt) fail('image needs --alt');
@@ -111,6 +111,7 @@ export function run(state, dir, cmd, args, now) {
   const { catalog, policy } = state;
   const lay = (state.layout ??= { schema: 'rn-select-layout/1' });
   const files = [];
+  const pending = new Set(); // asset paths that will be copied in only after the checks pass (already checked at import)
   let msg = '';
   const dropFromHome = (id) => { for (const k of Object.keys(LAYOUT_LIMITS)) if (Array.isArray(lay[k])) lay[k] = lay[k].filter((x) => x !== id); };
   switch (cmd) {
@@ -126,7 +127,7 @@ export function run(state, dir, cmd, args, now) {
       if (t.rank !== undefined) p.rank = t.rank;
       if (t.image) {
         const im = importImage(dir, id, resolve(inPath, '..', t.image.file));
-        p.image = imageEntry(t.image.alt, t.image.basis, t.image.ref, im.src); files.push(im.apply);
+        p.image = imageEntry(t.image.alt, t.image.basis, t.image.ref, im.src); files.push(im.apply); pending.add(im.pending);
       }
       catalog.products.push(p);
       msg = `added ${id} (candidate: not on the site until verify)`;
@@ -150,8 +151,9 @@ export function run(state, dir, cmd, args, now) {
       const [o, rest] = opts(args, ['alt', 'basis', 'ref']);
       const p = find(catalog, rest[0] ?? fail('image <id> <file> ...'));
       const im = importImage(dir, p.id, rest[1] ?? fail('image <id> <file>'));
-      p.image = imageEntry(o.alt, o.basis, o.ref, im.src); files.push(im.apply);
+      p.image = imageEntry(o.alt, o.basis, o.ref, im.src); files.push(im.apply); pending.add(im.pending);
       msg = `image set on ${p.id} (${im.src}; right: ${o.basis} — ${o.ref})`;
+      if (unverify(p)) { dropFromHome(p.id); msg += ' — media changed, verification cleared (candidate until verify again)'; }
       break;
     }
     case 'noimage': {
@@ -159,6 +161,7 @@ export function run(state, dir, cmd, args, now) {
       const old = p.image?.src; delete p.image;
       if (old) files.push(() => { const f = join(dir, old); if (existsSync(f) && !catalog.products.some((x) => x.image?.src === old)) unlinkSync(f); });
       msg = `image removed from ${p.id}`;
+      if (old && unverify(p)) { dropFromHome(p.id); msg += ' — media changed, verification cleared (candidate until verify again)'; }
       break;
     }
     case 'verify': {
@@ -209,7 +212,12 @@ export function run(state, dir, cmd, args, now) {
     case 'list': case 'check': break;
     default: fail(`unknown command ${cmd}`);
   }
-  return { msg, files };
+  return { msg, files, pending };
+}
+
+// The files a release build would read must already be valid (or be pending imports that were checked on the way in).
+export function assetErrors(dir, site, pending = new Set()) {
+  return assetRefs(site.items, site.home).filter(([src]) => !pending.has(src)).map(([src, kind]) => checkAsset(dir, src, kind)).filter((r) => !r.ok).map((r) => r.err);
 }
 
 export function listing(state, now) {
@@ -234,10 +242,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     if (!isoOk(now)) fail('--now must be ISO like 2026-12-26T00:00:00Z');
     const state = load(dir);
-    const { msg, files } = run(state, dir, cmd, rest, now);
+    const { msg, files, pending } = run(state, dir, cmd, rest, now);
     if (cmd === 'list') { console.log(listing(state, now)); process.exit(0); }
     const v = validate(state.catalog, state.policy, { mode: 'release', now, layout: state.layout });
-    if (!v.ok) { console.error(`REFUSED — the catalog would not build:\n  ${v.errs.join('\n  ')}`); process.exit(7); }
+    const errs = v.ok ? assetErrors(dir, v.site, pending) : v.errs;
+    if (errs.length) { console.error(`REFUSED — the catalog would not build:\n  ${errs.join('\n  ')}`); process.exit(7); }
     for (const w of v.warnings ?? []) console.log(`warning: ${w}`);
     if (cmd === 'check') { console.log(`ok: ${v.site.items.length} products listed`); process.exit(0); }
     if (dry) { console.log(`${msg}\n(dry run: nothing written)`); process.exit(0); }
