@@ -35,4 +35,8 @@ test('landing page: web fallback httpUrl is read (JSON-escaped); foreign host ig
   assert.equal(compareTargets(off, { ...gen, utm_source: 'an_999' }, 's1-t---').checks.same_affiliate, false);
   assert.equal(compareTargets(off, { ...gen, item: '223' }).ok, false);
   assert.equal(compareTargets(off, gen, 'other').checks.sub_id_carried, false);
+  // R1 (CODEX): conflicting mmp_pid is rejected; its absence is allowed.
+  assert.equal(compareTargets({ ...off, mmp_pid: 'an_123' }, { ...gen, mmp_pid: 'an_999' }, 's1-t---').checks.mmp_pid_consistent, false);
+  assert.equal(compareTargets(off, { ...gen, mmp_pid: 'an_999' }, 's1-t---').ok, false);
+  assert.equal(compareTargets({ ...off, mmp_pid: null }, { ...gen, mmp_pid: null }, 's1-t---').ok, true);
 });

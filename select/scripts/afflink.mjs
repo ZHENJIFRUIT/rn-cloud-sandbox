@@ -69,7 +69,10 @@ export function landingTarget(body, policy) {
 export function compareTargets(a, b, expectSub) {
   const checks = {
     same_host: a.host === b.host, same_shop: !!a.shop && a.shop === b.shop, same_item: !!a.item && a.item === b.item,
-    same_affiliate: !!a.utm_source && a.utm_source === b.utm_source, medium_affiliates: b.utm_medium === 'affiliates',
+    same_affiliate: !!a.utm_source && a.utm_source === b.utm_source,
+    // mmp_pid is a second affiliate identifier: when present it must agree with utm_source and between the two links.
+    mmp_pid_consistent: [a, b].every((t) => t.mmp_pid == null || t.mmp_pid === t.utm_source) && (a.mmp_pid == null || b.mmp_pid == null || a.mmp_pid === b.mmp_pid),
+    medium_affiliates: b.utm_medium === 'affiliates',
     tracking_ids_issued: b.uls_trackid === 'present' && b.utm_term === 'present',
   };
   if (expectSub !== undefined) checks.sub_id_carried = b.utm_content === expectSub;
