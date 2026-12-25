@@ -92,8 +92,8 @@ await send('Page.navigate', { url: new URL('search.html?q=%E5%94%87', base).href
 const hit = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, count: document.querySelector('[data-count]').textContent, empty: !document.querySelector('[data-empty]').hidden, top: document.getElementById('q-top').value })`);
 writeFileSync(join(outDir, 'phone-search.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 await send('Page.navigate', { url: new URL('search.html?q=zzzz-none', base).href }); await sleep(700);
-const miss = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-empty]').hidden })`);
-results.push({ page: 'search-flow', ok: hit.shown >= 1 && !hit.empty && hit.top === '唇' && miss.shown === 0 && miss.empty, hit, miss });
+const missed = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-empty]').hidden })`);
+results.push({ page: 'search-flow', ok: hit.shown >= 1 && !hit.empty && hit.top === '唇' && missed.shown === 0 && missed.empty, hit, missed });
 await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(700);
 const favId = await evalJs(`(() => { const b = document.querySelector('.card .fav'); if (!b || b.hidden) return null; b.click(); return b.dataset.fav + ':' + b.getAttribute('aria-pressed'); })()`);
 await send('Page.navigate', { url: new URL('favorites.html', base).href }); await sleep(700);
