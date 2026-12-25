@@ -110,15 +110,15 @@ for (const sz of ['phone', 'tablet', 'desktop']) {
 }
 // Flows on the phone.
 await size('phone');
-await send('Page.navigate', { url: new URL(`search.html?q=${encodeURIComponent(TERM)}`, base).href }); await sleep(700);
+await send('Page.navigate', { url: new URL(`search.html?q=${encodeURIComponent(TERM)}`, base).href }); await sleep(1800);
 const hit = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, count: document.querySelector('[data-count]').textContent, empty: !document.querySelector('[data-empty]').hidden, top: document.getElementById('q-top').value })`);
 writeFileSync(join(outDir, 'phone-search.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
-await send('Page.navigate', { url: new URL('search.html?q=zzzz-none', base).href }); await sleep(700);
+await send('Page.navigate', { url: new URL('search.html?q=zzzz-none', base).href }); await sleep(1800);
 const missed = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-empty]').hidden })`);
 results.push({ page: 'search-flow', ok: hit.shown >= 1 && !hit.empty && hit.top === TERM && missed.shown === 0 && missed.empty, hit, missed });
-await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(700);
+await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(1800);
 const favId = await evalJs(`(() => { const b = document.querySelector('.card .fav'); if (!b || b.hidden) return null; b.click(); return b.dataset.fav + ':' + b.getAttribute('aria-pressed'); })()`);
-await send('Page.navigate', { url: new URL('favorites.html', base).href }); await sleep(700);
+await send('Page.navigate', { url: new URL('favorites.html', base).href }); await sleep(1800);
 const favPage = await evalJs(`({ shown: [...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).map((c) => c.dataset.id), empty: !document.querySelector('[data-local-empty]').hidden })`);
 writeFileSync(join(outDir, 'phone-favorites.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 await evalJs(`document.querySelector('[data-local-grid] .card:not([hidden]) .fav').click()`);
@@ -128,7 +128,7 @@ await send('Page.navigate', { url: new URL('index.html', base).href }); await sl
 const prods = await evalJs(`[...new Set([...document.querySelectorAll('main .card-link')].map((a) => a.getAttribute('href')))].slice(0, 2)`);
 // Remote hosts are slower than localhost: give each product page time to load and run site.js before moving on.
 for (const p of prods) { await send('Page.navigate', { url: new URL(p, base).href }); await sleep(2000); }
-await send('Page.navigate', { url: new URL('history.html', base).href }); await sleep(700);
+await send('Page.navigate', { url: new URL('history.html', base).href }); await sleep(1800);
 const his = await evalJs(`[...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).map((c) => c.dataset.id)`);
 writeFileSync(join(outDir, 'phone-history.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 const expected = prods.map((p) => p.match(/RS-\d{4}/)[0]).reverse();
