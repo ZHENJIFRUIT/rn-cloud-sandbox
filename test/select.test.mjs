@@ -472,6 +472,17 @@ test('verification by CLAUDE must cite its evidence; reserved collection ids and
   assert.ok(withContact.includes('hello@rn.example'));
 });
 
+test('contact e-mail: mailto link in every footer, 關於我們 and 聯絡我們; non-e-mail contact stays plain text', () => {
+  const pages = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, contact: 'hello@rn.example' }).site);
+  const link = '<a class="contact-mail" href="mailto:hello@rn.example">hello@rn.example</a>';
+  for (const { path, html } of pages) assert.ok(html.includes(`<p class="footer-contact">客服信箱：${link}</p>`), path);
+  const by = Object.fromEntries(pages.map((p) => [p.path, p.html]));
+  for (const f of ['about.html', 'contact.html']) assert.equal(by[f].split(link).length - 1, 2, f);
+  const plain = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, contact: 'LINE 官方帳號 rnselect' }).site);
+  assert.ok(plain.every(({ html }) => !html.includes('mailto:') && html.includes('<strong>LINE 官方帳號 rnselect</strong>')));
+  assert.ok(renderSite(v(demoCatalog()).site).every(({ html }) => !html.includes('footer-contact')));
+});
+
 test('新品 badge only for items added in the last 14 days', () => {
   const r = v(demoCatalog());
   const isNew = r.site.items.filter((p) => p.isNew).map((p) => p.addedAt.slice(0, 10));
@@ -506,7 +517,8 @@ test('analytics: off by default (nothing from other origins); Cloudflare beacon 
   const tok = '0123456789abcdef0123456789abcdef';
   const on = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, analytics: { provider: 'cloudflare', token: tok } }).site);
   for (const { path, html } of on) {
-    assert.ok(html.includes(`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon="{&quot;token&quot;:&quot;${tok}&quot;}"></script>`), path);
+    assert.ok(html.includes(`<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon="{&quot;token&quot;:&quot;${tok}&quot;}"></script>`), path);
+    assert.equal(html.split('cloudflareinsights.com/beacon.min.js').length - 1, 1, `${path}: beacon loaded once`);
     assert.ok(html.includes("script-src 'self' https://static.cloudflareinsights.com;") && html.includes('connect-src https://cloudflareinsights.com;'), path);
   }
   assert.ok(on.find((p) => p.path === 'privacy.html').html.includes('Cloudflare Web Analytics'));

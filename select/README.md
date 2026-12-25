@@ -106,3 +106,19 @@ the store; nothing else from the private repository is included.
 - Products without a rights-checked image show a drawn category tile labelled 非商品照片 — never a design mock-up or a copied merchant photo.
 - `policy.contact` (optional, plain text) is shown on 聯絡我們. `layout.json` adds `heroEyebrow`, `seasonTitle`, `seasonal` (≤14).
 - `node select/scripts/browser-check.mjs <shots> <url>` checks phone / tablet / computer sizes and the search, favourite and history flows.
+
+## V4.2 — product desk, contact, analytics
+
+- `select/scripts/product.mjs <catalogDir> <command>` adds, edits, categorises and lists/unlists products in the private
+  catalog without touching the design. Every change is checked with the build's release rules and written only if the
+  whole catalog still builds. New products start as `candidate` and appear on the site only after `verify`; changing a
+  verified fact (name, price, link, …) clears the verification. Full command list in the file header.
+- `select/scripts/scan-public.mjs <siteDir> --policy <policy.json> [--deny <file>]` is the pre-publish scan: allowed file
+  types only, no key/token shapes, no e-mail but the public contact, no phone numbers, no external host but the policy
+  link hosts and (if on) Cloudflare Web Analytics, no denied word (e.g. the private export's column names).
+- `policy.contact`: an e-mail address is shown as a mailto link in every footer, 關於我們 and 聯絡我們.
+- `policy.analytics`: the Cloudflare beacon is loaded once per page in the dashboard's module-script form.
+  `browser-check.mjs --analytics` checks one beacon per page and that the beacon reports were accepted; `--contact <e-mail>`
+  checks the footer link.
+- Publish order: desk change → `build.mjs --mode release --base-path /rn-select/` → `scan-public.mjs` → local
+  `browser-check.mjs` → copy to the public site repository → live `browser-check.mjs`.

@@ -45,7 +45,8 @@ export function checkPolicy(p) {
   // the public beacon token shown in the page, never a secret API token.
   if ('analytics' in p && !(isObj(p.analytics) && keysOk(p.analytics, ['provider', 'token']) && p.analytics.provider === 'cloudflare'
     && typeof p.analytics.token === 'string' && /^[a-f0-9]{32}$/.test(p.analytics.token))) errs.push('POLICY_ANALYTICS');
-  // contact: optional public contact line for the 聯絡我們 page (e.g. an e-mail address); plain text, never a link.
+  // contact: optional public contact line (footer, 關於我們, 聯絡我們). An e-mail address is rendered as a mailto link;
+  // anything else as plain text. Never a web link.
   if ('contact' in p && !textOk(p.contact, 60)) errs.push('POLICY_CONTACT');
   if (p.schema !== POLICY_SCHEMA) errs.push('POLICY_SCHEMA');
   if (!textOk(p.merchantName, 12)) errs.push('POLICY_MERCHANT');

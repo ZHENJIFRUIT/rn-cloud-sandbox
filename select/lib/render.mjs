@@ -36,7 +36,11 @@ const cspFor = (site) => {
   const cf = !!site.analytics;
   return `default-src 'none'; script-src 'self'${cf ? ' https://static.cloudflareinsights.com' : ''}; style-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; connect-src ${cf ? 'https://cloudflareinsights.com' : "'none'"}; base-uri 'none'; form-action 'self'; object-src 'none'`;
 };
-const beacon = (site) => (site.analytics ? `<script defer src="${CF_SCRIPT}" data-cf-beacon="${esc(JSON.stringify({ token: site.analytics.token }))}"></script>\n` : '');
+// Same form as the snippet Cloudflare's dashboard gives (module script), loaded once per page from the shell.
+const beacon = (site) => (site.analytics ? `<script type="module" src="${CF_SCRIPT}" data-cf-beacon="${esc(JSON.stringify({ token: site.analytics.token }))}"></script>\n` : '');
+// Public contact: an e-mail address becomes a mailto link; anything else stays plain text.
+export const EMAIL_RE = /^[a-z0-9._%+-]{1,40}@[a-z0-9-]{1,30}(\.[a-z0-9-]{1,30}){1,3}$/;
+const contactHtml = (c) => (EMAIL_RE.test(c) ? `<a class="contact-mail" href="mailto:${esc(c)}">${esc(c)}</a>` : `<strong>${esc(c)}</strong>`);
 
 // Collections the engine builds on top of the catalogue categories (ids reserved in catalog.RESERVED_CATS).
 export const COLLECTIONS = [
@@ -121,7 +125,7 @@ ${body}
 <div class="footer-inner">
 <p class="footer-logo"><span class="logo-rn">RN</span> SELECT<span class="footer-zh">${BRAND_ZH}</span></p>
 <nav class="footer-links" aria-label="關於本站"><a href="${r}about.html">關於我們</a><a href="${r}contact.html">聯絡我們</a><a href="${r}privacy.html">隱私政策</a><a href="${r}disclosure.html">分潤揭露</a></nav>
-<p class="footer-disclosure">${esc(disclosureText(site.merchant))}</p>
+${site.contact ? `<p class="footer-contact">客服信箱：${contactHtml(site.contact)}</p>\n` : ''}<p class="footer-disclosure">${esc(disclosureText(site.merchant))}</p>
 <p class="muted">資料更新：${fmtDate(site.now)}・© ${BRAND}</p>
 </div>
 </footer>
@@ -334,13 +338,14 @@ function aboutPage(site) {
   return prosePage(site, { path: 'about.html', title: '關於我們', en: 'ABOUT', page: 'about', sections: `
 <p>${BRAND}（${BRAND_ZH}）是為台灣消費者整理生活好物的選品網站，涵蓋女裝時尚、美妝保養、居家生活、寵物用品與 3C 家電。</p>
 <h2>我們怎麼選</h2><ul><li>只介紹在${m}上找得到的真實商品，連結逐一核對。</li><li>不捏造價格、銷量、折扣或評價。</li><li>商品資訊以賣場頁面為準，我們標示資料讀取的日期。</li></ul>
-<h2>我們如何營運</h2><p>本站透過分潤連結獲得佣金，以此維持網站營運。詳見<a href="disclosure.html">分潤揭露</a>。</p>`});
+<h2>我們如何營運</h2><p>本站透過分潤連結獲得佣金，以此維持網站營運。詳見<a href="disclosure.html">分潤揭露</a>。</p>
+<h2>聯絡我們</h2>${site.contact ? `<p>客服信箱：${contactHtml(site.contact)}（網站與合作問題；訂單請洽${m}）</p>` : '<p>對外聯絡信箱設定中。</p>'}`});
 }
 
 function contactPage(site) {
   const m = esc(site.merchant);
   return prosePage(site, { path: 'contact.html', title: '聯絡我們', en: 'CONTACT', page: 'contact', sections: `
-${site.contact ? `<p>合作提案與網站問題：<strong>${esc(site.contact)}</strong></p>` : '<p>對外聯絡信箱設定中，開通後會公布在這裡。</p>'}
+${site.contact ? `<p>客服信箱：${contactHtml(site.contact)}</p><p>網站問題、商品資訊更正與合作提案，歡迎來信。</p>` : '<p>對外聯絡信箱設定中，開通後會公布在這裡。</p>'}
 <h2>訂單與售後</h2><p>本站不經手訂單。商品、出貨、退換貨與付款問題，請在${m}的訂單頁直接聯絡賣家或${m}客服。</p>
 <h2>商品資訊有誤？</h2><p>若您發現本站的商品資訊與${m}頁面不一致，一律以${m}頁面為準；也歡迎告訴我們，我們會盡快更正。</p>`});
 }

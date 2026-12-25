@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Simulated device check (NOT a real-device acceptance): headless Chrome over the DevTools protocol, three sizes:
 // phone 390×844 (DPR 3, touch, iPhone UA), tablet 820×1180, computer 1280×900. Needs a server on a built folder.
-//   node select/scripts/browser-check.mjs <screenshotDir> [baseUrl] [chromePath] [--q <search term that matches>]
+//   node select/scripts/browser-check.mjs <screenshotDir> [baseUrl] [chromePath] [--q <search term that matches>] [--analytics]
+// --analytics: the site has Cloudflare Web Analytics on. Requests to its two hosts are then allowed (and recorded with
+// their HTTP status); every page must carry exactly one beacon script, and at least one beacon report must be accepted.
 // Every page and size: no horizontal overflow, footer disclosure visible, no console/CSP error, no request to any
 // other origin. Phone: bottom tab bar shown, top category bar hidden, 2 cards per row, tap targets ≥ 44 px for
 // buttons/tabs/favourites. Computer: category bar shown, tab bar hidden, 4–7 cards per row. Flows: search (hit,
@@ -14,6 +16,12 @@ import { join } from 'node:path';
 const argv = process.argv.slice(2);
 const qi = argv.indexOf('--q');
 const TERM = qi >= 0 ? argv.splice(qi, 2)[1] : '唇';
+const ai = argv.indexOf('--analytics');
+const ANALYTICS = ai >= 0 && !!argv.splice(ai, 1);
+const ci = argv.indexOf('--contact');
+const CONTACT = ci >= 0 ? argv.splice(ci, 2)[1] : null; // expected footer mailto address, if the site has one
+const CF_HOSTS = ['static.cloudflareinsights.com', 'cloudflareinsights.com'];
+const cf = new Map(); // requestId → { url, method, status }
 const [outDir = '.', base = 'http://127.0.0.1:8790/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = argv;
 mkdirSync(outDir, { recursive: true });
 const NOTE = '此為分潤連結，透過此連結購買，我們可能獲得佣金。';
@@ -35,7 +43,14 @@ sock.addEventListener('message', (m) => {
   if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') consoleErrors.push(d.params.args.map((a) => a.value ?? a.description).join(' '));
   if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') consoleErrors.push(d.params.entry.text);
   if (d.method === 'Runtime.exceptionThrown') consoleErrors.push(d.params.exceptionDetails.text);
-  if (d.method === 'Network.requestWillBeSent') { const u = d.params.request.url; if (!u.startsWith(origin) && !u.startsWith('data:')) foreign.push(u); }
+  if (d.method === 'Network.requestWillBeSent') {
+    const u = d.params.request.url;
+    let host = ''; try { host = new URL(u).hostname; } catch {}
+    if (ANALYTICS && CF_HOSTS.includes(host)) cf.set(d.params.requestId, { url: u.split('?')[0], method: d.params.request.method, status: null });
+    else if (!u.startsWith(origin) && !u.startsWith('data:')) foreign.push(u);
+  }
+  if (d.method === 'Network.responseReceived' && cf.has(d.params.requestId)) cf.get(d.params.requestId).status = d.params.response.status;
+  if (d.method === 'Network.loadingFailed' && cf.has(d.params.requestId)) cf.get(d.params.requestId).status = `failed:${d.params.errorText}`;
 });
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
@@ -65,7 +80,9 @@ const probe = `(() => {
     disclosure: vis(document.querySelector('.footer-disclosure')) || !!document.querySelector('.footer-disclosure')?.textContent.includes('本站含分潤連結'),
     tabbar: vis(document.querySelector('.tabbar')), topnav: vis(document.querySelector('.topnav')),
     btn: btn ? { href: btn.getAttribute('href'), rel: btn.getAttribute('rel'), target: btn.getAttribute('target'), note: document.querySelector('.buy-note')?.textContent.startsWith(${JSON.stringify(NOTE)}) } : null,
-    sticky: document.querySelector('.sticky-note')?.textContent === ${JSON.stringify(NOTE)} };
+    sticky: document.querySelector('.sticky-note')?.textContent === ${JSON.stringify(NOTE)},
+    beacons: document.querySelectorAll('script[src*="cloudflareinsights.com"]').length,
+    mail: document.querySelector('.footer-contact a[href^="mailto:"]')?.getAttribute('href') ?? null };
 })()`;
 const results = [];
 async function visit(sz, name, path, check = () => true, { full = false } = {}) {
@@ -74,7 +91,8 @@ async function visit(sz, name, path, check = () => true, { full = false } = {}) 
   const r = await evalJs(probe);
   const sizeOk = sz === 'phone' ? r.tabbar !== (name === 'product') && !r.topnav && (r.perRow === 0 || r.perRow === 2) && r.small.length === 0
     : sz === 'desktop' ? !r.tabbar && r.topnav && (r.perRow === 0 || (r.perRow >= 4 && r.perRow <= 7)) : !r.tabbar && r.topnav;
-  results.push({ size: sz, page: name, ok: !r.overflow && r.circlesReachable && r.disclosure && sizeOk && check(r), ...r });
+  const extrasOk = r.beacons === (ANALYTICS ? 1 : 0) && r.mail === (CONTACT ? `mailto:${CONTACT}` : null);
+  results.push({ size: sz, page: name, ok: !r.overflow && r.circlesReachable && r.disclosure && sizeOk && extrasOk && check(r), ...r });
   const metrics = full ? (await send('Page.getLayoutMetrics')).result.cssContentSize : null;
   const s = await send('Page.captureScreenshot', { format: 'png', ...(full ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: metrics.width, height: Math.min(metrics.height, 6000), scale: 1 } } : {}) });
   writeFileSync(join(outDir, `${sz}-${name}.png`), Buffer.from(s.result.data, 'base64'));
@@ -119,6 +137,15 @@ for (const pg of ['about', 'contact', 'privacy', 'disclosure', 'favorites']) awa
 await visit('phone', 'offers', 'c/offers.html');
 results.push({ page: 'console', ok: consoleErrors.length === 0, consoleErrors });
 results.push({ page: 'foreign-requests', ok: foreign.length === 0, foreign });
-console.log(JSON.stringify(results.map(({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...rest }) => ({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...(ok ? {} : rest) })), null, 1));
+if (ANALYTICS) {
+  await sleep(1500);
+  const seen = [...cf.values()];
+  const script = seen.filter((x) => x.url.endsWith('/beacon.min.js'));
+  const reports = seen.filter((x) => x.method === 'POST' && /cloudflareinsights\.com\/cdn-cgi\/rum$/.test(x.url));
+  const ok2 = (x) => typeof x.status === 'number' && x.status >= 200 && x.status < 300;
+  results.push({ page: 'analytics', ok: script.length > 0 && script.every(ok2) && reports.length > 0 && reports.every(ok2),
+    script: { n: script.length, statuses: [...new Set(script.map((x) => x.status))] }, reports: { n: reports.length, statuses: [...new Set(reports.map((x) => x.status))] }, other: seen.filter((x) => !script.includes(x) && !reports.includes(x)) });
+}
+console.log(JSON.stringify(results.map(({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...rest }) => ({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...(ok && page !== 'analytics' ? {} : rest) })), null, 1));
 sock.close(); proc.kill();
 process.exit(results.every((r) => r.ok) ? 0 : 1);
