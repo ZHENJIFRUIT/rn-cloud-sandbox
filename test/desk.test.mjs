@@ -81,8 +81,10 @@ test('desk R1 (CODEX): replacing or removing a photo clears the verification; a 
   let p = cat(d).products[1];
   assert.equal(p.status, 'candidate'); assert.equal(p.verified, undefined);
   r = desk(d, 'verify', ids[2], '--by', 'OWNER'); assert.equal(r.code, 0, r.out);
+  const kept = cat(d).products[2].image.src;
   r = desk(d, 'noimage', ids[2]); assert.equal(r.code, 0, r.out);
   assert.equal(cat(d).products[2].status, 'candidate');
+  assert.ok(existsSync(join(d, kept)), 'R2 (CODEX): the file stays (it may be a poster or the hero elsewhere)');
   // A candidate whose photo file is missing: verifying it would break the next build → refused, nothing written.
   const c = cat(d); c.products[1].image.src = 'assets/gone.png'; writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
   r = desk(d, 'verify', ids[1], '--by', 'OWNER');

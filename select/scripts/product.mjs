@@ -9,7 +9,7 @@
 //   set <id> <field>=<value> ...           name, tagline, category, type, price, priceAt, priceNote, rank, link,
 //                                          highlights (separate with |); price= or priceNote= with no value removes it
 //   image <id> <file> --alt <text> --basis own|permitted|licensed --ref <where the right to use it comes from>
-//   noimage <id>                           remove the product image (the site shows the category icon again)
+//   noimage <id>                           remove the product image (the site shows the category icon again; the file stays)
 //   verify <id> --by OWNER|NOVA|CLAUDE [--ref <evidence>] [--fail link,spec,price,media]
 //                                          record a verification now → status verified (listed on the next build)
 //   off <id>                               unlist (status retired; kept in the catalog, removed from home slots)
@@ -21,7 +21,7 @@
 // Global: --dry-run (show the result, write nothing), --now <ISO> (clock for checks; default now).
 // INTAKE (JSON): { "name", "category", "link", "tagline", "highlights": [..], "price"?, "priceAt"? (ISO or YYYY-MM-DD),
 //   "priceNote"?, "type"? (default conversion), "rank"?, "image"? { "file", "alt", "basis", "ref" } }
-import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validate, ICONS, TYPES, LICENSE_BASES, CHECKS, ID_RE, isoOk, LAYOUT_LIMITS, VERIFY_MAX_DAYS } from '../lib/catalog.mjs';
@@ -158,8 +158,8 @@ export function run(state, dir, cmd, args, now) {
     }
     case 'noimage': {
       const p = find(catalog, args[0] ?? fail('noimage <id>'));
+      // The file itself is kept: it may still be a video poster or the hero, and an unused file is harmless.
       const old = p.image?.src; delete p.image;
-      if (old) files.push(() => { const f = join(dir, old); if (existsSync(f) && !catalog.products.some((x) => x.image?.src === old)) unlinkSync(f); });
       msg = `image removed from ${p.id}`;
       if (old && unverify(p)) { dropFromHome(p.id); msg += ' — media changed, verification cleared (candidate until verify again)'; }
       break;
