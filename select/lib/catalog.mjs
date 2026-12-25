@@ -80,7 +80,7 @@ export function checkProduct(p, cats, policy) {
   const errs = [];
   const pre = `${isObj(p) && ID_RE.test(p.id ?? '') ? p.id : '?'}:`;
   const req = ['id', 'status', 'name', 'category', 'type', 'tagline', 'highlights', 'addedAt'];
-  const opt = ['priceNote', 'price', 'priceAt', 'offer', 'hot', 'image', 'video', 'link', 'verified', 'rank', 'market', 'currency', 'lang'];
+  const opt = ['priceNote', 'price', 'priceAt', 'offer', 'hot', 'image', 'video', 'link', 'verified', 'rank', 'market', 'currency', 'lang', 'keywords'];
   if (!isObj(p) || !keysOk(p, req, opt)) return [`${pre}SHAPE`];
   if (!ID_RE.test(p.id)) errs.push(`${pre}ID`);
   if (!STATUSES.includes(p.status)) errs.push(`${pre}STATUS`);
@@ -91,6 +91,8 @@ export function checkProduct(p, cats, policy) {
   if (!Array.isArray(p.highlights) || p.highlights.length > 5 || !p.highlights.every((h) => textOk(h, 40))) errs.push(`${pre}HIGHLIGHTS`);
   if (!isoOk(p.addedAt)) errs.push(`${pre}ADDED_AT`);
   if ('priceNote' in p && !textOk(p.priceNote, 30)) errs.push(`${pre}PRICE_NOTE`);
+  // keywords: extra search terms (not shown on the page), up to 10, each up to 12 characters.
+  if ('keywords' in p && !(Array.isArray(p.keywords) && p.keywords.length <= 10 && p.keywords.every((k) => textOk(k, 12)))) errs.push(`${pre}KEYWORDS`);
   // price: whole units of the product currency (default TWD); shown only on live products, whose price check is true.
   if ('price' in p && !(Number.isInteger(p.price) && p.price >= 1 && p.price <= 9999999)) errs.push(`${pre}PRICE`);
   // priceAt: when the price was read from the merchant. Shown next to the price ("12/17 <merchant>標價"); a price older than

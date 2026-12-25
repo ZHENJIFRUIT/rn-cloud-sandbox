@@ -176,7 +176,7 @@ const favBtn = (p) => `<button class="fav" type="button" data-fav="${esc(p.id)}"
 
 function card(p, site, r, hidden = false) {
   const c = catOf(site, p);
-  const hay = `${p.name} ${p.tagline} ${c?.name ?? ''} ${p.highlights.join(' ')}`.toLowerCase();
+  const hay = `${p.name} ${p.tagline} ${c?.name ?? ''} ${p.highlights.join(' ')} ${(p.keywords ?? []).join(' ')}`.toLowerCase();
   return `<li class="card" data-id="${esc(p.id)}" data-hay="${esc(hay)}"${hidden ? ' hidden' : ''}>
 <a class="card-link" href="${r}p/${esc(p.id)}.html">
 <div class="card-media">${media(p, site, r)}${badges(p)}</div>

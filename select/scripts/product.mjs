@@ -7,7 +7,7 @@
 //   list                                   all products: id, status, category, price, image, verification age, home slots
 //   add <intake.json>                      new product from an intake file (see INTAKE below) → status candidate, next id
 //   set <id> <field>=<value> ...           name, tagline, category, type, price, priceAt, priceNote, rank, link,
-//                                          highlights (separate with |); price= or priceNote= with no value removes it
+//                                          highlights, keywords (separate with |); price= or priceNote= with no value removes it
 //   image <id> <file> --alt <text> --basis own|permitted|licensed --ref <where the right to use it comes from>
 //   noimage <id>                           remove the product image (the site shows the category icon again; the file stays)
 //   verify <id> --by OWNER|NOVA|CLAUDE [--ref <evidence>] [--fail link,spec,price,media]
@@ -20,7 +20,7 @@
 //   check                                  validate only, print warnings
 // Global: --dry-run (show the result, write nothing), --now <ISO> (clock for checks; default now).
 // INTAKE (JSON): { "name", "category", "link", "tagline", "highlights": [..], "price"?, "priceAt"? (ISO or YYYY-MM-DD),
-//   "priceNote"?, "type"? (default conversion), "rank"?, "image"? { "file", "alt", "basis", "ref" } }
+//   "priceNote"?, "keywords"? [..] (search only), "type"? (default conversion), "rank"?, "image"? { "file", "alt", "basis", "ref" } }
 import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -83,7 +83,7 @@ function imageEntry(alt, basis, ref, src) {
 }
 
 function setField(p, k, v) {
-  if (k === 'highlights') { p.highlights = v.split('|').map((x) => x.trim()).filter(Boolean); return; }
+  if (k === 'highlights' || k === 'keywords') { p[k] = v.split('|').map((x) => x.trim()).filter(Boolean); return; }
   if (NUM_FIELDS.includes(k)) {
     if (v === '') { delete p[k]; if (k === 'price') delete p.priceAt; return; }
     if (!/^\d+$/.test(v)) fail(`${k} must be a whole number`);
@@ -128,6 +128,7 @@ export function run(state, dir, cmd, args, now) {
       if (t.price !== undefined) { p.price = t.price; p.priceAt = toIso(t.priceAt ?? fail('intake price needs priceAt (the day the price was read)')); }
       if (t.priceNote) p.priceNote = t.priceNote;
       if (t.rank !== undefined) p.rank = t.rank;
+      if (t.keywords) p.keywords = t.keywords;
       if (t.image) {
         const im = importImage(dir, id, resolve(inPath, '..', t.image.file));
         p.image = imageEntry(t.image.alt, t.image.basis, t.image.ref, im.src); files.push(im.apply); pending.add(im.pending);

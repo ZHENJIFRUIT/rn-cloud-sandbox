@@ -472,6 +472,17 @@ test('verification by CLAUDE must cite its evidence; reserved collection ids and
   assert.ok(withContact.includes('hello@rn.example'));
 });
 
+test('keywords: searchable (data-hay) but never shown; bounded', () => {
+  const r = v(one({ keywords: ['暖暖包', 'winter'] }));
+  assert.equal(r.ok, true, r.errs?.join());
+  const pages = renderSite(r.site);
+  const home = pages.find((p) => p.path === 'index.html').html;
+  assert.match(home, /data-hay="[^"]*暖暖包 winter"/);
+  const pdp = pages.find((p) => p.path.startsWith('p/')).html;
+  assert.ok(!pdp.replace(/data-hay="[^"]*"/g, '').includes('暖暖包'));
+  for (const bad of [['https://x.example'], Array(11).fill('a'), ['一二三四五六七八九十一二三'], 'x']) assert.deepEqual(v(one({ keywords: bad })).errs, ['RS-0001:KEYWORDS'], JSON.stringify(bad));
+});
+
 test('contact e-mail: mailto link in every footer, 關於我們 and 聯絡我們; non-e-mail contact stays plain text', () => {
   const pages = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, contact: 'hello@rn.example' }).site);
   const link = '<a class="contact-mail" href="mailto:hello@rn.example">hello@rn.example</a>';
