@@ -8,6 +8,7 @@
 //
 // Disclosure placement: a short note on every product section; the standard sentence right under every buy
 // button (and on the sticky buy bar); the full disclosure in the footer of every page and on disclosure.html.
+import { objectArt, resetArtIds, HERO_SCENE } from './art.mjs';
 export const BRAND = 'RN SELECT';
 export const BRAND_ZH = 'RN 好物選集';
 export const HERO_EYEBROW = 'WINTER COLLECTION';
@@ -28,7 +29,14 @@ const fmtDate = (iso) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taip
 const fmtMD = (iso) => { const d = new Date(Date.parse(iso) + 8 * 3600e3); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
 export const fmtPrice = (n) => `NT$${n.toLocaleString('en-US')}`;
 
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+// Cloudflare Web Analytics (optional, policy.analytics): cookie-less page-view counts. When it is off, the page loads
+// nothing from any other origin.
+const CF_SCRIPT = 'https://static.cloudflareinsights.com/beacon.min.js';
+const cspFor = (site) => {
+  const cf = !!site.analytics;
+  return `default-src 'none'; script-src 'self'${cf ? ' https://static.cloudflareinsights.com' : ''}; style-src 'self'; img-src 'self'; media-src 'self'; manifest-src 'self'; connect-src ${cf ? 'https://cloudflareinsights.com' : "'none'"}; base-uri 'none'; form-action 'self'; object-src 'none'`;
+};
+const beacon = (site) => (site.analytics ? `<script defer src="${CF_SCRIPT}" data-cf-beacon="${esc(JSON.stringify({ token: site.analytics.token }))}"></script>\n` : '');
 
 // Collections the engine builds on top of the catalogue categories (ids reserved in catalog.RESERVED_CATS).
 export const COLLECTIONS = [
@@ -60,7 +68,8 @@ const P = {
   play: '<path d="M8 5v14l11-7z"/>',
 };
 export const icon = (name, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${P[name] ?? ''}</svg>`;
-const catIcon = (c) => (c && P[c.icon] ? icon(c.icon, 'cat-ico') : `<span class="cat-letter">${esc([...(c?.name ?? '?')][0])}</span>`);
+// Category art: an original object illustration (art.mjs); line icon or first character as fallbacks.
+const catIcon = (c) => (c && objectArt(c.icon)) || (c && P[c.icon] ? icon(c.icon, 'cat-ico') : `<span class="cat-letter">${esc([...(c?.name ?? '?')][0])}</span>`);
 
 function shell(site, { title, depth, body, desc, page = '', current = null, absolute = false }) {
   const r = absolute ? site.basePath : depth ? '../'.repeat(depth) : '';
@@ -73,7 +82,7 @@ function shell(site, { title, depth, body, desc, page = '', current = null, abso
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta http-equiv="Content-Security-Policy" content="${cspFor(site)}">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 ${preview ? '<meta name="robots" content="noindex, nofollow">\n' : ''}<meta name="theme-color" content="#ffffff">
 <meta name="format-detection" content="telephone=no">
@@ -86,7 +95,7 @@ ${preview ? '<meta name="robots" content="noindex, nofollow">\n' : ''}<meta name
 <link rel="icon" href="${r}static/icon.png">
 <link rel="apple-touch-icon" href="${r}static/icon.png">
 <script src="${r}static/site.js" defer></script>
-</head>
+${beacon(site)}</head>
 <body class="page-${esc(page || 'other')}">
 <a class="skip" href="#main">跳到主要內容</a>
 ${preview ? '<div class="preview-bar" role="note">內部預覽・未公開・樣本商品不可購買</div>\n' : ''}<header class="masthead">
@@ -97,6 +106,7 @@ ${preview ? '<div class="preview-bar" role="note">內部預覽・未公開・樣
 <input id="q-top" name="q" type="search" placeholder="搜尋商品、品類…" autocomplete="off" enterkeyhint="search" maxlength="40">
 <button class="search-btn" type="submit" aria-label="搜尋">${icon('search')}</button>
 </form>
+<nav class="mast-icons" aria-label="快速功能"><a class="icon-btn" href="${r}search.html" aria-label="搜尋">${icon('search')}</a><a class="icon-btn" href="${r}favorites.html" aria-label="我的收藏">${icon('heart')}</a></nav>
 <nav class="mast-tools" aria-label="我的">
 <a class="tool" href="${r}favorites.html">${icon('heart')}<span>收藏</span></a>
 <a class="tool" href="${r}history.html">${icon('clock')}<span>足跡</span></a>
@@ -133,7 +143,9 @@ const catOf = (site, p) => site.categories.find((c) => c.id === p.category);
 function media(p, site, r, { big = false } = {}) {
   if (p.image) return `<img src="${r}${esc(p.image.src)}" alt="${esc(p.image.alt)}" width="600" height="600" loading="${big ? 'eager' : 'lazy'}" decoding="async">`;
   const c = catOf(site, p);
-  return `<div class="ph ph-${esc(c?.icon ?? 'none')}" role="img" aria-label="${esc(c?.name ?? '')}分類圖示（非商品照片）">${catIcon(c)}<span class="ph-note">圖片以${esc(site.merchant)}頁面為準</span></div>`;
+  // Deliberately a plain line icon, not the object illustration: a drawn coat or lipstick could be mistaken for the product.
+  const line = c && P[c.icon] ? icon(c.icon, 'cat-ico') : `<span class="cat-letter">${esc([...(c?.name ?? '?')][0])}</span>`;
+  return `<div class="ph ph-${esc(c?.icon ?? 'none')}" role="img" aria-label="${esc(c?.name ?? '')}分類圖示（非商品照片）">${line}<span class="ph-note">商品圖片請見${esc(site.merchant)}頁面</span></div>`;
 }
 
 // Badges say only what the data proves: 熱銷 (recorded sales evidence), 優惠 (recorded running offer), 新品 (added in
@@ -186,7 +198,7 @@ function hero(site) {
   const img = h.heroImage;
   const art = img
     ? `<img class="hero-img" src="${esc(img.src)}" alt="${esc(img.alt)}" width="1200" height="600" loading="eager" decoding="async">${img.ai ? '<span class="hero-cap">情境示意圖，非實際商品</span>' : ''}`
-    : '<span class="hero-art" aria-hidden="true"><span class="flake f1"></span><span class="flake f2"></span><span class="flake f3"></span><span class="flake f4"></span><span class="flake f5"></span><span class="sun"></span><span class="hill"></span></span>';
+    : `<span class="hero-art" aria-hidden="true">${HERO_SCENE}</span>`;
   return `<section class="hero">
 ${art}
 <div class="hero-copy">
@@ -215,10 +227,10 @@ export function renderHome(site) {
   const body = `${hero(site)}
 ${circles(site, '')}
 ${section('熱門推薦', h.recommend, site, '', { en: 'TRENDING NOW', more: 'c/hot.html', note: `編輯推薦，非銷量排行。${SECTION_NOTE}` })}
+${videos(h.videos)}
 ${section('新品上架', h.fresh, site, '', { en: 'NEW IN', note: SECTION_NOTE })}
 ${section('優惠專區', h.offers, site, '', { en: 'DEALS', more: 'c/offers.html', note: `優惠內容與期限以商品頁為準。${SECTION_NOTE}` })}
 ${section(esc(h.seasonTitle ?? '季節精選'), h.seasonal, site, '', { en: 'SEASONAL', more: 'c/season.html', note: SECTION_NOTE })}
-${videos(h.videos)}
 <section class="section">${head('全部商品', { en: 'ALL', id: 'all', note: SECTION_NOTE })}${grid(site.items, site, '')}</section>`;
   return shell(site, { title: `${BRAND}｜${BRAND_ZH}`, depth: 0, body, page: 'home', current: 'home', desc: `${BRAND} ${BRAND_ZH}：女裝、美妝、居家、寵物、3C 精選好物，點擊前往${site.merchant}購買。` });
 }
@@ -336,7 +348,8 @@ ${site.contact ? `<p>合作提案與網站問題：<strong>${esc(site.contact)}<
 function privacyPage(site) {
   const m = esc(site.merchant);
   return prosePage(site, { path: 'privacy.html', title: '隱私政策', en: 'PRIVACY', page: 'privacy', sections: `
-<h2>我們不收集個人資料</h2><p>本站沒有會員、表單、購物車或付款功能，不要求您提供姓名、電話、地址或信用卡資料，也不使用 Cookie、追蹤碼或第三方廣告程式。</p>
+<h2>我們不收集個人資料</h2><p>本站沒有會員、表單、購物車或付款功能，不要求您提供姓名、電話、地址或信用卡資料，也不使用 Cookie 或第三方廣告程式。</p>
+${site.analytics ? '<h2>瀏覽統計</h2><p>本站使用 Cloudflare Web Analytics 統計頁面瀏覽次數。它不使用 Cookie、不建立個人檔案、不跨網站追蹤，只彙整匿名的瀏覽量、來源網站與裝置類型等總數。</p>' : '<h2>瀏覽統計</h2><p>本站目前沒有使用任何瀏覽統計或追蹤程式。</p>'}
 <h2>收藏與足跡</h2><p>「收藏」與「足跡」只存在您這台裝置的瀏覽器（localStorage）中，不會傳送給本站。您可以在收藏或足跡頁面一鍵清除，或清除瀏覽器資料。</p>
 <h2>網站主機</h2><p>本站為靜態網站，由網站主機服務商提供。主機商可能依其政策記錄基本連線資訊（例如 IP 位址與時間）以維持服務與安全。</p>
 <h2>前往${m}之後</h2><p>點擊購買連結後，您會離開本站進入${m}。${m}如何處理您的資料，請參閱${m}的隱私權政策。分潤連結可能讓${m}得知您是經由本站前往。</p>
@@ -349,6 +362,7 @@ export function renderNotFound(site) {
 
 // All pages of a site: [{ path, html }]
 export function renderSite(site) {
+  resetArtIds();
   return [
     { path: 'index.html', html: renderHome(site) },
     { path: 'disclosure.html', html: renderDisclosure(site) },

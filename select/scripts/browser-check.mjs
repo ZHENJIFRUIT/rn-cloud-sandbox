@@ -56,7 +56,7 @@ async function size(name) {
 const probe = `(() => {
   const de = document.documentElement;
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden'; };
-  const small = [...document.querySelectorAll('.btn, .tab, .fav, .search-btn, .card-link')].filter((e) => vis(e) && e.getBoundingClientRect().height < 44).map((e) => e.className);
+  const small = [...document.querySelectorAll('.btn, .tab, .fav, .search-btn, .card-link, .icon-btn')].filter((e) => vis(e) && e.getBoundingClientRect().height < 44).map((e) => e.className);
   const grid = [...document.querySelectorAll('main .grid')].find((g) => vis(g) && [...g.children].some(vis));
   const perRow = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
   const btn = document.querySelector('.buy .btn-buy');

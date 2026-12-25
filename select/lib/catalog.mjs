@@ -40,7 +40,11 @@ export const textOk = (s, max, min = 1) => typeof s === 'string' && s.trim() ===
 
 export function checkPolicy(p) {
   const errs = [];
-  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'], ['market', 'currency', 'lang', 'contact'])) return { ok: false, errs: ['POLICY_SHAPE'] };
+  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'], ['market', 'currency', 'lang', 'contact', 'analytics'])) return { ok: false, errs: ['POLICY_SHAPE'] };
+  // analytics: optional, off by default. Only Cloudflare Web Analytics (free, no cookies, no personal data); the token is
+  // the public beacon token shown in the page, never a secret API token.
+  if ('analytics' in p && !(isObj(p.analytics) && keysOk(p.analytics, ['provider', 'token']) && p.analytics.provider === 'cloudflare'
+    && typeof p.analytics.token === 'string' && /^[a-f0-9]{32}$/.test(p.analytics.token))) errs.push('POLICY_ANALYTICS');
   // contact: optional public contact line for the 聯絡我們 page (e.g. an e-mail address); plain text, never a link.
   if ('contact' in p && !textOk(p.contact, 60)) errs.push('POLICY_CONTACT');
   if (p.schema !== POLICY_SCHEMA) errs.push('POLICY_SCHEMA');
@@ -245,5 +249,5 @@ export function validate(catalog, policy, { mode, now, basePath = '/', layout = 
     videos: L.videos ? pick(L.videos, (p) => p.video) : items.filter((p) => p.video).slice(0, 4),
     fresh: [...items].sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt) || a.id.localeCompare(b.id)).slice(0, L.newCount ?? 6),
   };
-  return { ok: true, errs: [], warnings, site: { mode, now, basePath, merchant: policy.merchantName, contact: policy.contact ?? null, categories: usedCats, items, home } };
+  return { ok: true, errs: [], warnings, site: { mode, now, basePath, merchant: policy.merchantName, contact: policy.contact ?? null, analytics: policy.analytics ?? null, categories: usedCats, items, home } };
 }

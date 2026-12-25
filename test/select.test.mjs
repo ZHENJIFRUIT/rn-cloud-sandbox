@@ -331,7 +331,7 @@ test('home: videos section lists only products with a video; products without an
   assert.deepEqual(r.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0002', 'RS-0003', 'RS-0004', 'RS-0005', 'RS-0006']);
   assert.deepEqual(r.warnings, ['LAYOUT_SKIPPED:RS-0004']);
   const page = renderSite(r.site).find((p) => p.path === 'p/RS-0001.html').html;
-  assert.ok(page.includes('分類圖示（非商品照片）') && page.includes('圖片以示範商店頁面為準'));
+  assert.ok(page.includes('分類圖示（非商品照片）') && page.includes('商品圖片請見示範商店頁面') && !page.slice(page.indexOf('class="ph '), page.indexOf('ph-note')).includes('<defs>'));
 });
 
 test('market fields are reserved: validated, never shown, release requires the policy market', () => {
@@ -491,4 +491,23 @@ test('R1 (CODEX): saved-list pages render every card hidden until site.js reads 
     assert.ok(cards.every((c) => c.endsWith(' hidden>')), f);
   }
   assert.ok(!pages['index.html'].match(/<li class="card"[^>]*>/g).some((c) => c.includes(' hidden')));
+});
+
+test('analytics: off by default (nothing from other origins); Cloudflare beacon only with a valid public token, CSP and privacy text follow', () => {
+  const off = renderSite(v(demoCatalog()).site);
+  for (const { path, html } of off) {
+    assert.ok(!html.includes('cloudflareinsights'), path);
+    assert.ok(html.includes("connect-src 'none'"), path);
+  }
+  assert.ok(off.find((p) => p.path === 'privacy.html').html.includes('沒有使用任何瀏覽統計'));
+  for (const bad of [{ provider: 'ga', token: 'a'.repeat(32) }, { provider: 'cloudflare', token: 'x' }, { provider: 'cloudflare', token: 'a'.repeat(32), extra: 1 }, 'on']) {
+    assert.deepEqual(checkPolicy({ ...DEMO_POLICY, analytics: bad }).errs, ['POLICY_ANALYTICS'], JSON.stringify(bad));
+  }
+  const tok = '0123456789abcdef0123456789abcdef';
+  const on = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, analytics: { provider: 'cloudflare', token: tok } }).site);
+  for (const { path, html } of on) {
+    assert.ok(html.includes(`<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon="{&quot;token&quot;:&quot;${tok}&quot;}"></script>`), path);
+    assert.ok(html.includes("script-src 'self' https://static.cloudflareinsights.com;") && html.includes('connect-src https://cloudflareinsights.com;'), path);
+  }
+  assert.ok(on.find((p) => p.path === 'privacy.html').html.includes('Cloudflare Web Analytics'));
 });
