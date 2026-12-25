@@ -108,7 +108,8 @@ const favAfter = await evalJs(`({ shown: [...document.querySelectorAll('[data-lo
 results.push({ page: 'favorite-flow', ok: !!favId && favId.endsWith(':true') && favPage.shown.length === 1 && favPage.shown[0] === favId.split(':')[0] && !favPage.empty && favAfter.shown === 0 && favAfter.empty, favId, favPage, favAfter });
 await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(500);
 const prods = await evalJs(`[...new Set([...document.querySelectorAll('main .card-link')].map((a) => a.getAttribute('href')))].slice(0, 2)`);
-for (const p of prods) { await send('Page.navigate', { url: new URL(p, base).href }); await sleep(600); }
+// Remote hosts are slower than localhost: give each product page time to load and run site.js before moving on.
+for (const p of prods) { await send('Page.navigate', { url: new URL(p, base).href }); await sleep(2000); }
 await send('Page.navigate', { url: new URL('history.html', base).href }); await sleep(700);
 const his = await evalJs(`[...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).map((c) => c.dataset.id)`);
 writeFileSync(join(outDir, 'phone-history.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
