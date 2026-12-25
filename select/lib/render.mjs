@@ -158,10 +158,10 @@ function priceLine(p, site, { long = false } = {}) {
 
 const favBtn = (p) => `<button class="fav" type="button" data-fav="${esc(p.id)}" aria-pressed="false" aria-label="收藏 ${esc(p.name)}" hidden>${icon('heart')}</button>`;
 
-function card(p, site, r) {
+function card(p, site, r, hidden = false) {
   const c = catOf(site, p);
   const hay = `${p.name} ${p.tagline} ${c?.name ?? ''} ${p.highlights.join(' ')}`.toLowerCase();
-  return `<li class="card" data-id="${esc(p.id)}" data-hay="${esc(hay)}">
+  return `<li class="card" data-id="${esc(p.id)}" data-hay="${esc(hay)}"${hidden ? ' hidden' : ''}>
 <a class="card-link" href="${r}p/${esc(p.id)}.html">
 <div class="card-media">${media(p, site, r)}${badges(p)}</div>
 <div class="card-body"><h3 class="card-name">${esc(p.name)}</h3><p class="card-tag">${esc(p.tagline)}</p>${priceLine(p, site)}<span class="card-cta">查看商品</span></div>
@@ -170,7 +170,7 @@ ${favBtn(p)}
 </li>`;
 }
 
-const grid = (items, site, r, attrs = '') => `<ul class="grid"${attrs}>\n${items.map((p) => card(p, site, r)).join('\n')}\n</ul>`;
+const grid = (items, site, r, attrs = '', hidden = false) => `<ul class="grid"${attrs}>\n${items.map((p) => card(p, site, r, hidden)).join('\n')}\n</ul>`;
 
 const head = (title, { en, more, note, id } = {}) => `<div class="section-head"><h2 class="section-title"${id ? ` id="${id}"` : ''}>${title}${en ? `<span class="section-en">${en}</span>` : ''}</h2>${more ? `<a class="more" href="${more}">查看全部 ›</a>` : ''}</div>${note ? `<p class="section-note">${note}</p>` : ''}`;
 
@@ -277,7 +277,7 @@ function localPage(site, { key, title, empty, path }) {
 <section class="section" data-local="${key}">
 <p class="empty-state" data-local-empty>${empty}</p>
 <noscript><p class="empty-state">需要開啟 JavaScript 才能使用${title}。</p></noscript>
-${grid(site.items, site, '', ' data-local-grid')}
+${grid(site.items, site, '', ' data-local-grid', true)}
 <p class="local-tools" data-local-tools hidden><button class="btn btn-ghost" type="button" data-local-clear>清除${title}</button></p>
 </section>`;
   return { path, html: shell(site, { title: `${title}｜${BRAND}`, depth: 0, body, page: key, desc: `${BRAND} ${title}` }) };

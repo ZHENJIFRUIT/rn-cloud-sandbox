@@ -482,3 +482,13 @@ test('新品 badge only for items added in the last 14 days', () => {
   assert.ok(!card.includes('badge-new'));
   assert.deepEqual(v(one({ addedAt: '2026-12-25T00:00:00Z', verified: { ...demoCatalog().products[0].verified, at: '2026-12-26T00:00:00Z' } })).errs, ['RS-0001:RELEASE_VERIFIED_IN_FUTURE']);
 });
+
+test('R1 (CODEX): saved-list pages render every card hidden until site.js reads storage', () => {
+  const pages = Object.fromEntries(renderSite(v(demoCatalog()).site).map((p) => [p.path, p.html]));
+  for (const f of ['favorites.html', 'history.html']) {
+    const cards = pages[f].match(/<li class="card"[^>]*>/g);
+    assert.equal(cards.length, 100, f);
+    assert.ok(cards.every((c) => c.endsWith(' hidden>')), f);
+  }
+  assert.ok(!pages['index.html'].match(/<li class="card"[^>]*>/g).some((c) => c.includes(' hidden')));
+});

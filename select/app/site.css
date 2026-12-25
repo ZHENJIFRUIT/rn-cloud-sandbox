@@ -213,7 +213,10 @@ main { max-width: 1440px; margin: 0 auto; }
   .hero-copy { padding: 40px 56px; }
   .hero-title { font-size: 46px; }
   .hero-sub { font-size: 17px; }
-  .circles { justify-content: center; gap: 30px; padding: 22px 24px 8px; }
+  .circles { gap: 30px; padding: 22px 24px 8px; }
+  /* Centred while it fits; auto margins collapse when it overflows, so the first circle stays reachable. */
+  .circle:first-child { margin-left: auto; }
+  .circle:last-child { margin-right: auto; }
   .circle { width: 92px; }
   .circle-ico { width: 84px; height: 84px; }
   .cat-ico { width: 36px; height: 36px; }
