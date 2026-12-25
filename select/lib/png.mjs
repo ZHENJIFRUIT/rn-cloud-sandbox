@@ -20,13 +20,16 @@ export function png(w, h, pixel) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-// Brand icon: forest green field, champagne-gold inset frame and diamond.
+// Brand icon: coral field with a white rounded "shopping bag" outline and handle (drawn, no font needed).
 export function iconPng(size = 180) {
-  const g = hex('#14301f'), gold = hex('#d6b878');
-  const m = size * 0.12, t = Math.max(2, size * 0.025), c = size / 2;
+  const coral = hex('#d63e22'), white = [255, 255, 255];
+  const t = Math.max(3, Math.round(size * 0.06));
+  const L = size * 0.27, R = size * 0.73, T = size * 0.38, B = size * 0.8, cx = size / 2, hy = T, hr = size * 0.13;
   return png(size, size, (x, y) => {
-    const frame = (x >= m && x < size - m && y >= m && y < size - m) && !(x >= m + t && x < size - m - t && y >= m + t && y < size - m - t);
-    const diamond = Math.abs(x - c) + Math.abs(y - c) < size * 0.16;
-    return frame || diamond ? gold : g;
+    const inBox = x >= L && x < R && y >= T && y < B;
+    const inner = x >= L + t && x < R - t && y >= T + t && y < B - t;
+    const d = Math.hypot(x - cx, y - hy);
+    const handle = y < hy && d <= hr && d > hr - t;
+    return (inBox && !inner) || handle ? white : coral;
   });
 }

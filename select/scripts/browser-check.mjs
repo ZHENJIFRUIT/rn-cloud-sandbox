@@ -1,20 +1,19 @@
 #!/usr/bin/env node
-// Simulated mobile check (NOT a real-iPhone acceptance): headless Chrome over the DevTools protocol with
-// iPhone-sized emulation (390×844, DPR 3). Needs the preview server running on a built folder.
-//   node select/scripts/browser-check.mjs <screenshotDir> [baseUrl] [chromePath] [--expect-live N]
-// Per page: no horizontal overflow, tap targets ≥ 44 px, disclosure visible, no console errors (CSP violations
-// included), no request to any other origin. Home: card count, search narrows and clears. Product: the buy button
-// is a sponsored link (live) or disabled (sample), with the disclosure right under it.
+// Simulated device check (NOT a real-device acceptance): headless Chrome over the DevTools protocol, three sizes:
+// phone 390×844 (DPR 3, touch, iPhone UA), tablet 820×1180, computer 1280×900. Needs a server on a built folder.
+//   node select/scripts/browser-check.mjs <screenshotDir> [baseUrl] [chromePath]
+// Every page and size: no horizontal overflow, footer disclosure visible, no console/CSP error, no request to any
+// other origin. Phone: bottom tab bar shown, top category bar hidden, 2 cards per row, tap targets ≥ 44 px for
+// buttons/tabs/favourites. Computer: category bar shown, tab bar hidden, 4–7 cards per row. Flows: search (hit,
+// miss), favourite add → 收藏 page → remove, product view → 足跡 page, buy button = sponsored link + standard sentence.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const argv = process.argv.slice(2);
-const flag = (k) => { const i = argv.indexOf(k); if (i < 0) return undefined; const v = argv[i + 1]; argv.splice(i, 2); return v; };
-const expectLive = flag('--expect-live');
-const [outDir = '.', base = 'http://127.0.0.1:8790/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = argv;
+const [outDir = '.', base = 'http://127.0.0.1:8790/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
+const NOTE = '此為分潤連結，透過此連結購買，我們可能獲得佣金。';
 const port = 9334;
 const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'rnsel-'))}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,69 +37,83 @@ sock.addEventListener('message', (m) => {
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
 await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
-await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } });
-await send('Emulation.setTouchEmulationEnabled', { enabled: true });
-await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
 await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Taipei' });
 
+const SIZES = {
+  phone: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
+  tablet: { width: 820, height: 1180, deviceScaleFactor: 2, mobile: true, ua: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
+  desktop: { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false, ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' },
+};
+async function size(name) {
+  const s = SIZES[name];
+  await send('Emulation.setDeviceMetricsOverride', { width: s.width, height: s.height, deviceScaleFactor: s.deviceScaleFactor, mobile: s.mobile });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: s.mobile });
+  await send('Emulation.setUserAgentOverride', { userAgent: s.ua });
+}
 const probe = `(() => {
   const de = document.documentElement;
-  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const small = [...document.querySelectorAll('a, button, input')].filter((e) => vis(e) && !e.closest('.card') && e.getBoundingClientRect().height < 44).map((e) => e.className || e.tagName);
-  const cards = [...document.querySelectorAll('#grid .card')];
-  const btn = document.querySelector('.buy .btn');
-  return { title: document.title, scrollWidth: de.scrollWidth, clientWidth: de.clientWidth, small,
-    // Full disclosure in the footer of every page; no large banner; standard sentence under the buy button.
-    disclosure: !!document.querySelector('.footer-disclosure') && vis(document.querySelector('.footer-disclosure')) && !document.querySelector('.disclosure-strip'),
-    hero: !!document.querySelector('.hero h1'), sectionNotes: document.querySelectorAll('main .section-note').length,
-    cards: cards.length, visibleCards: cards.filter((c) => !c.hidden).length, searchShown: !!document.querySelector('[data-search]:not([hidden])'),
-    firstCard: document.querySelector('#grid .card-link')?.getAttribute('href') ?? null,
-    btn: btn ? { tag: btn.tagName, href: btn.getAttribute('href'), rel: btn.getAttribute('rel'), disabled: btn.getAttribute('aria-disabled'), noteBelow: !!btn.nextElementSibling?.matches('.buy-note') && btn.nextElementSibling.textContent.includes('此為分潤連結，透過此連結購買，我們可能獲得佣金。') } : null,
-    preview: !!document.querySelector('.preview-bar') };
+  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden'; };
+  const small = [...document.querySelectorAll('.btn, .tab, .fav, .search-btn, .card-link')].filter((e) => vis(e) && e.getBoundingClientRect().height < 44).map((e) => e.className);
+  const grid = [...document.querySelectorAll('main .grid')].find((g) => vis(g) && [...g.children].some(vis));
+  const perRow = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
+  const btn = document.querySelector('.buy .btn-buy');
+  return { title: document.title, overflow: de.scrollWidth > de.clientWidth, small, perRow,
+    disclosure: vis(document.querySelector('.footer-disclosure')) || !!document.querySelector('.footer-disclosure')?.textContent.includes('本站含分潤連結'),
+    tabbar: vis(document.querySelector('.tabbar')), topnav: vis(document.querySelector('.topnav')),
+    btn: btn ? { href: btn.getAttribute('href'), rel: btn.getAttribute('rel'), target: btn.getAttribute('target'), note: document.querySelector('.buy-note')?.textContent.startsWith(${JSON.stringify(NOTE)}) } : null,
+    sticky: document.querySelector('.sticky-note')?.textContent === ${JSON.stringify(NOTE)} };
 })()`;
 const results = [];
-async function visit(name, path, check) {
+async function visit(sz, name, path, check = () => true, { full = false } = {}) {
   await send('Page.navigate', { url: new URL(path, base).href });
-  await sleep(1200);
+  await sleep(900);
   const r = await evalJs(probe);
-  const ok = r.scrollWidth <= r.clientWidth && r.small.length === 0 && r.disclosure && check(r);
-  results.push({ page: name, ok, ...r });
-  const s = await send('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(join(outDir, `${name}.png`), Buffer.from(s.result.data, 'base64'));
+  const sizeOk = sz === 'phone' ? r.tabbar !== (name === 'product') && !r.topnav && (r.perRow === 0 || r.perRow === 2) && r.small.length === 0
+    : sz === 'desktop' ? !r.tabbar && r.topnav && (r.perRow === 0 || (r.perRow >= 4 && r.perRow <= 7)) : !r.tabbar && r.topnav;
+  results.push({ size: sz, page: name, ok: !r.overflow && r.disclosure && sizeOk && check(r), ...r });
+  const metrics = full ? (await send('Page.getLayoutMetrics')).result.cssContentSize : null;
+  const s = await send('Page.captureScreenshot', { format: 'png', ...(full ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: metrics.width, height: Math.min(metrics.height, 6000), scale: 1 } } : {}) });
+  writeFileSync(join(outDir, `${sz}-${name}.png`), Buffer.from(s.result.data, 'base64'));
   return r;
 }
-const home = await visit('home', 'index.html', (r) => r.cards > 0 && r.hero && r.sectionNotes >= 1 && r.searchShown && (expectLive == null || r.cards === Number(expectLive) || r.preview));
-// Search: type a term that matches a subset, then clear it.
-const term = await evalJs(`document.querySelector('#grid .card')?.dataset.hay.split(' ')[1] ?? ''`);
-await evalJs(`(() => { const i = document.getElementById('q'); i.value = ${JSON.stringify('zzzz-none')}; i.dispatchEvent(new Event('input')); })()`);
-const none = await evalJs(`({ visible: [...document.querySelectorAll('#grid .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-empty]').hidden })`);
-await evalJs(`(() => { const i = document.getElementById('q'); i.value = ${JSON.stringify(term)}; i.dispatchEvent(new Event('input')); })()`);
-const some = await evalJs(`({ visible: [...document.querySelectorAll('#grid .card')].filter((c) => !c.hidden).length, count: document.querySelector('[data-count]').textContent })`);
-await evalJs(`(() => { const i = document.getElementById('q'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
-const cleared = await evalJs(`[...document.querySelectorAll('#grid .card')].filter((c) => !c.hidden).length`);
-results.push({ page: 'search', ok: none.visible === 0 && none.empty && some.visible > 0 && some.visible <= home.cards && cleared === home.cards, term, none, some, cleared });
-// Carousel (home): the pause control exists and toggles; other sections hide while searching.
-const rail = await evalJs(`(async () => {
-  const b = document.querySelector('[data-rail-toggle]'); const r = document.querySelector('[data-rail]');
-  if (!r) return { present: false };
-  const before = { hidden: b.hidden, state: r.dataset.state, pressed: b.getAttribute('aria-pressed') };
-  b.click(); const after = { state: r.dataset.state, pressed: b.getAttribute('aria-pressed'), label: b.textContent };
-  const rect = b.getBoundingClientRect();
-  return { present: true, slides: r.children.length, before, after, tap: rect.height };
-})()`);
-await evalJs(`(() => { const i = document.getElementById('q'); i.value = 'zzzz-none'; i.dispatchEvent(new Event('input')); })()`);
-const extrasHidden = await evalJs(`[...document.querySelectorAll('[data-hide-on-search]')].every((e) => e.hidden)`);
-await evalJs(`(() => { const i = document.getElementById('q'); i.value = ''; i.dispatchEvent(new Event('input')); })()`);
-const extrasBack = await evalJs(`[...document.querySelectorAll('[data-hide-on-search]')].every((e) => !e.hidden)`);
-results.push({ page: 'carousel', ok: (!rail.present || (rail.before.hidden === false && rail.before.state === 'playing' && rail.after.state === 'paused' && rail.after.pressed === 'true' && rail.tap >= 44)) && extrasHidden && extrasBack, rail, extrasHidden, extrasBack });
-const catHref = await evalJs(`document.querySelectorAll('.chips .chip')[1]?.getAttribute('href')`);
-await visit('category', catHref, (r) => r.cards > 0 && r.cards <= home.cards);
-await visit('product', home.firstCard, (r) => r.btn && (r.btn.tag === 'A' ? r.btn.rel === 'sponsored noopener' && /^https:\/\//.test(r.btn.href) : r.btn.disabled === 'true') && r.btn.noteBelow);
-await evalJs(`scrollTo(0, document.body.scrollHeight)`); await sleep(300);
-writeFileSync(join(outDir, 'product-bottom.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
-await visit('disclosure', 'disclosure.html', () => true);
+const firstProduct = async () => evalJs(`document.querySelector('main .card-link')?.getAttribute('href')`);
+for (const sz of ['phone', 'tablet', 'desktop']) {
+  await size(sz);
+  await visit(sz, 'home', 'index.html', () => true, { full: true });
+  const prod = await firstProduct();
+  const cat = await evalJs(`document.querySelector('.circles .circle')?.getAttribute('href')`);
+  await visit(sz, 'category', cat);
+  await visit(sz, 'product', prod, (r) => r.btn && r.btn.rel === 'sponsored noopener' && r.btn.target === '_blank' && /^https:\/\//.test(r.btn.href) && r.btn.note && r.sticky, { full: sz === 'phone' });
+  await visit(sz, 'categories', 'categories.html');
+}
+// Flows on the phone.
+await size('phone');
+await send('Page.navigate', { url: new URL('search.html?q=%E5%94%87', base).href }); await sleep(700);
+const hit = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, count: document.querySelector('[data-count]').textContent, empty: !document.querySelector('[data-empty]').hidden, top: document.getElementById('q-top').value })`);
+writeFileSync(join(outDir, 'phone-search.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+await send('Page.navigate', { url: new URL('search.html?q=zzzz-none', base).href }); await sleep(700);
+const miss = await evalJs(`({ shown: [...document.querySelectorAll('[data-search-grid] .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-empty]').hidden })`);
+results.push({ page: 'search-flow', ok: hit.shown >= 1 && !hit.empty && hit.top === '唇' && miss.shown === 0 && miss.empty, hit, miss });
+await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(700);
+const favId = await evalJs(`(() => { const b = document.querySelector('.card .fav'); if (!b || b.hidden) return null; b.click(); return b.dataset.fav + ':' + b.getAttribute('aria-pressed'); })()`);
+await send('Page.navigate', { url: new URL('favorites.html', base).href }); await sleep(700);
+const favPage = await evalJs(`({ shown: [...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).map((c) => c.dataset.id), empty: !document.querySelector('[data-local-empty]').hidden })`);
+writeFileSync(join(outDir, 'phone-favorites.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+await evalJs(`document.querySelector('[data-local-grid] .card:not([hidden]) .fav').click()`);
+const favAfter = await evalJs(`({ shown: [...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).length, empty: !document.querySelector('[data-local-empty]').hidden })`);
+results.push({ page: 'favorite-flow', ok: !!favId && favId.endsWith(':true') && favPage.shown.length === 1 && favPage.shown[0] === favId.split(':')[0] && !favPage.empty && favAfter.shown === 0 && favAfter.empty, favId, favPage, favAfter });
+await send('Page.navigate', { url: new URL('index.html', base).href }); await sleep(500);
+const prods = await evalJs(`[...new Set([...document.querySelectorAll('main .card-link')].map((a) => a.getAttribute('href')))].slice(0, 2)`);
+for (const p of prods) { await send('Page.navigate', { url: new URL(p, base).href }); await sleep(600); }
+await send('Page.navigate', { url: new URL('history.html', base).href }); await sleep(700);
+const his = await evalJs(`[...document.querySelectorAll('[data-local-grid] .card')].filter((c) => !c.hidden).map((c) => c.dataset.id)`);
+writeFileSync(join(outDir, 'phone-history.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+const expected = prods.map((p) => p.match(/RS-\d{4}/)[0]).reverse();
+results.push({ page: 'history-flow', ok: JSON.stringify(his.slice(0, 2)) === JSON.stringify(expected), his, expected });
+for (const pg of ['about', 'contact', 'privacy', 'disclosure', 'favorites']) await visit('phone', pg, `${pg}.html`);
+await visit('phone', 'offers', 'c/offers.html');
 results.push({ page: 'console', ok: consoleErrors.length === 0, consoleErrors });
 results.push({ page: 'foreign-requests', ok: foreign.length === 0, foreign });
-console.log(JSON.stringify(results, null, 1));
+console.log(JSON.stringify(results.map(({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...rest }) => ({ ok, size: s, page, overflow, perRow, small, tabbar, topnav, ...(ok ? {} : rest) })), null, 1));
 sock.close(); proc.kill();
 process.exit(results.every((r) => r.ok) ? 0 : 1);

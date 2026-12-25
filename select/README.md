@@ -1,6 +1,6 @@
-# RN SELECT｜RN 好物選集 — static store engine (sandbox, not deployed)
+# RN SELECT｜RN 好物選集 — static store engine
 
-Mobile-first boutique catalogue (forest green + champagne gold) that sends shoppers to the merchant's own product
+V4 (2026-12-25): white / black / coral product wall — 4–7 per row on computers, 2 on phones, horizontal category bar on computers, swipeable category circles and a fixed bottom bar (首頁・分類・收藏・足跡) on phones; favourites and browsing history in the visitor's localStorage only; search page, 熱門推薦 (editorial), 新品上架, 優惠專區 (recorded offers only), 季節精選 (layout), 短影音, about / contact / privacy / disclosure pages. A mobile-first catalogue that sends shoppers to the merchant's own product
 page through affiliate links. No cart, payment, account, stock, tracking, third-party script or external resource.
 
 **This public branch holds the engine only.** No product, merchant name, merchant domain or affiliate link is
@@ -96,3 +96,13 @@ the store; nothing else from the private repository is included.
 - Disclosure: no home banner; short note on each product section; the standard sentence
   「此為分潤連結，透過此連結購買，我們可能獲得佣金。」 directly under every buy button and on the sticky buy bar; full
   disclosure in every footer and on disclosure.html. Stricter market or platform rules take precedence.
+
+## V4 data rules (added 2026-12-25)
+
+- `price` needs `priceAt` (when it was read from the merchant); it is shown as "NT$x · M/D <merchant>標價" and hidden after 30 days.
+- `offer` `{ by: OWNER/NOVA, at, until, text ≤ 20 }` is the only way into 優惠專區; shown only while running and ≤ 30 days old.
+- `verified.by` may be `CLAUDE` only with `verified.ref` citing the evidence (e.g. the owner export sha256 and the link check); CODEX reviews.
+- Category ids `all hot offers season new video` are reserved for engine collections; `category.icon` ∈ fashion beauty home pet tech warm kitchen care gift sport.
+- Products without a rights-checked image show a drawn category tile labelled 非商品照片 — never a design mock-up or a copied merchant photo.
+- `policy.contact` (optional, plain text) is shown on 聯絡我們. `layout.json` adds `heroEyebrow`, `seasonTitle`, `seasonal` (≤14).
+- `node select/scripts/browser-check.mjs <shots> <url>` checks phone / tablet / computer sizes and the search, favourite and history flows.

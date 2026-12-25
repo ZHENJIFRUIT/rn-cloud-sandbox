@@ -118,14 +118,16 @@ test('rendering: escaped text, disclosure + CSP on every page, internal type nev
   const r = v(c, 'preview');
   assert.equal(r.ok, true, r.errs?.join());
   const pages = renderSite(r.site);
-  assert.equal(pages.length, 3 + 8 + 101);
+  assert.equal(pages.length, 10 + 8 + 3 + 101); // 10 site pages, 8 categories, 3 collections, 101 products
   for (const { path, html } of pages) {
     assert.ok(!html.includes('<img src=x'), path);
     assert.ok(html.includes('本站含分潤連結'), path);
     assert.ok(html.includes('Content-Security-Policy'), path);
     assert.ok(html.includes('noindex'), path);
     assert.ok(!/\b(traffic|conversion|revenue)\b/.test(html), path);
-    assert.ok(!/<form|<iframe|<script(?![^>]*src="(\.\.\/|\/)?static\/site\.js")/.test(html), path);
+    assert.ok(!/<iframe|<script(?![^>]*src="(\.\.\/|\/)?static\/site\.js")/.test(html), path);
+    // The only forms are the site search (GET to the site's own search page).
+    for (const f of html.matchAll(/<form[^>]*>/g)) assert.match(f[0], /^<form class="search[^"]*" action="(\.\.\/|\/)?search\.html" method="get" role="search">$/, path);
     for (const m of html.matchAll(/https?:\/\/[^"'\s<]+/g)) assert.match(m[0], /^https:\/\/shop\.example\/item\/RS-0\d{3}$/, `${path} ${m[0]}`);
   }
   const sample = pages.find((p) => p.path === 'p/RS-0101.html').html;
@@ -271,7 +273,7 @@ test('R4: the 404 page links from the deployment root, so it works at any URL', 
     assert.equal(r.ok, true, r.errs?.join());
     const nf = r.files.get('404.html').toString();
     for (const ref of ['static/site.css', 'static/site.js', 'static/icon.png', 'index.html', 'disclosure.html']) assert.ok(nf.includes(`"${basePath}${ref}"`), `${basePath} ${ref}`);
-    assert.ok(!/(href|src)="(?!\/|https:)/.test(nf));
+    assert.ok(!/(href|src)="(?!\/|https:|#main")/.test(nf));
     assert.ok(r.files.get('p/RS-0001.html').toString().includes('href="../static/site.css"'));
   }
   for (const basePath of ['', 'rn/', '/rn', '//evil.example/', '/a/../', '/A/', 'https://x.example/']) {
@@ -288,7 +290,7 @@ test('layout: validated separately; unknown ids fail, unlisted ids are skipped a
   assert.equal(checkLayout(null, c.products).ok, true);
   assert.equal(checkLayout(DEMO_LAYOUT, c.products).ok, true);
   for (const [bad, err] of [[{ ...DEMO_LAYOUT, x: 1 }, 'LAYOUT_SHAPE'], [{ ...DEMO_LAYOUT, schema: 'x' }, 'LAYOUT_SCHEMA'],
-    [{ ...DEMO_LAYOUT, recommend: Array.from({ length: 11 }, (_, i) => `RS-${String(i + 1).padStart(4, '0')}`) }, 'LAYOUT_RECOMMEND'],
+    [{ ...DEMO_LAYOUT, recommend: Array.from({ length: 15 }, (_, i) => `RS-${String(i + 1).padStart(4, '0')}`) }, 'LAYOUT_RECOMMEND'],
     [{ ...DEMO_LAYOUT, featured: ['RS-0001', 'RS-0001'] }, 'LAYOUT_FEATURED'], [{ ...DEMO_LAYOUT, newCount: 13 }, 'LAYOUT_NEW_COUNT'],
     [{ ...DEMO_LAYOUT, heroTitle: 'https://x.example' }, 'LAYOUT_HERO_TITLE'], [{ ...DEMO_LAYOUT, videos: ['RS-9999'] }, 'LAYOUT_UNKNOWN_ID:RS-9999']]) {
     assert.deepEqual(v(c, 'release', DEMO_POLICY, DEMO_NOW, bad).errs, [err], err);
@@ -302,28 +304,34 @@ test('layout: validated separately; unknown ids fail, unlisted ids are skipped a
   assert.deepEqual(pre.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0101']);
 });
 
-test('home: carousel is pausable and labelled as editorial, new arrivals by date, video placeholder without verified video', () => {
+test('home V4: editorial 熱門推薦, new arrivals by date, seasonal from layout, offers hidden when none, video placeholder', () => {
   const r = build({ catalogDir: writeDemoDir(), mode: 'release', now: DEMO_NOW });
   assert.equal(r.ok, true, r.errs?.join());
   const html = r.files.get('index.html').toString();
-  assert.ok(html.includes('aria-roledescription="carousel"') && html.includes('data-rail-toggle') && html.includes('暫停輪播'));
-  assert.ok(html.includes('編輯挑選，非銷量排行'));
+  assert.ok(html.includes('編輯推薦，非銷量排行'));
   assert.ok(!/熱銷|銷量第|最暢銷|排行榜/.test(html.replace('非銷量排行', '')));
-  assert.equal((html.match(/class="slide"/g) ?? []).length, 6);
-  assert.ok(html.includes('id="fresh"') && html.includes('推薦影片準備中'));
-  const fresh = [...html.slice(html.indexOf('id="fresh"')).matchAll(/href="p\/(RS-\d{4})\.html"/g)].slice(0, 6).map((m) => m[1]);
-  assert.deepEqual(fresh, ['RS-0018', 'RS-0037', 'RS-0056', 'RS-0075', 'RS-0094', 'RS-0017']);
+  assert.ok(html.includes('短影音準備中') && html.includes('冬日好物') && !html.includes('DEALS'));
+  const sec = (en) => { const k = html.indexOf(`>${en}</span>`); return [...html.slice(k, html.indexOf('</section>', k)).matchAll(/class="card" data-id="(RS-\d{4})"/g)].map((m) => m[1]); };
+  assert.deepEqual(sec('TRENDING NOW'), ['RS-0001', 'RS-0002', 'RS-0003', 'RS-0004', 'RS-0005', 'RS-0006']);
+  assert.deepEqual(sec('NEW IN'), ['RS-0018', 'RS-0037', 'RS-0056', 'RS-0075', 'RS-0094', 'RS-0017']);
+  assert.deepEqual(sec('SEASONAL'), ['RS-0007', 'RS-0008', 'RS-0009', 'RS-0010']);
   assert.equal(r.summary.warnings.length, 0);
+  // Every category and collection has a page; the phone tab bar and the computer category bar are on every page.
+  for (const f of ['c/hot.html', 'c/offers.html', 'c/season.html', 'categories.html', 'search.html', 'favorites.html', 'history.html', 'about.html', 'contact.html', 'privacy.html']) assert.ok(r.files.has(f), f);
+  assert.ok(r.files.get('c/offers.html').toString().includes('目前沒有經核實的優惠活動'));
+  for (const [path, buf] of r.files) if (path.endsWith('.html')) { const h = buf.toString(); assert.ok(h.includes('class="tabbar"') && h.includes('class="topnav"'), path); }
 });
 
-test('home: videos section lists only products with a video; carousel needs images', () => {
+test('home: videos section lists only products with a video; products without an image get a labelled category tile', () => {
   const c = demoCatalog();
   c.products[2].video = { src: 'assets/clip.mp4', poster: 'assets/rs-0003.png', license: { basis: 'own', ref: 'x' } };
   delete c.products[0].image;
   const r = v(c, 'release', DEMO_POLICY, DEMO_NOW, { ...DEMO_LAYOUT, videos: ['RS-0003', 'RS-0004'] });
   assert.deepEqual(r.site.home.videos.map((p) => p.id), ['RS-0003']);
-  assert.deepEqual(r.site.home.recommend.map((p) => p.id), ['RS-0002', 'RS-0003', 'RS-0004', 'RS-0005', 'RS-0006']);
-  assert.deepEqual(r.warnings, ['LAYOUT_SKIPPED:RS-0001', 'LAYOUT_SKIPPED:RS-0004']);
+  assert.deepEqual(r.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0002', 'RS-0003', 'RS-0004', 'RS-0005', 'RS-0006']);
+  assert.deepEqual(r.warnings, ['LAYOUT_SKIPPED:RS-0004']);
+  const page = renderSite(r.site).find((p) => p.path === 'p/RS-0001.html').html;
+  assert.ok(page.includes('分類圖示（非商品照片）') && page.includes('圖片以示範商店頁面為準'));
 });
 
 test('market fields are reserved: validated, never shown, release requires the policy market', () => {
@@ -343,7 +351,7 @@ import { AFFILIATE_NOTE, SECTION_NOTE, disclosureText } from '../select/lib/rend
 test('price: whole TWD amount, shown only on live products; candidates say 價格待核對; other currencies not shown', () => {
   for (const bad of [0, 1.5, '199', 10000000]) assert.deepEqual(v(one({ price: bad })).errs, ['RS-0001:PRICE'], String(bad));
   const c = demoCatalog();
-  c.products[100].price = 999; // candidate
+  c.products[100].price = 999; c.products[100].priceAt = '2026-12-20T00:00:00Z'; // candidate
   const r = v(c, 'preview');
   const pages = Object.fromEntries(renderSite(r.site).map((p) => [p.path, p.html]));
   assert.ok(pages['p/RS-0001.html'].includes(`NT$${c.products[0].price.toLocaleString('en-US')}`));
@@ -407,22 +415,61 @@ test('disclosure placement: no home banner; short note on product sections; stan
   for (const [path, buf] of r.files) {
     if (!path.endsWith('.html')) continue;
     const html = buf.toString();
-    assert.ok(!html.includes('disclosure-strip'), path);
     const foot = html.slice(html.indexOf('<footer'));
-    assert.ok(foot.includes(full) && foot.includes('disclosure.html'), path);
+    assert.ok(foot.includes(full) && foot.includes('disclosure.html') && foot.includes('privacy.html') && foot.includes('about.html') && foot.includes('contact.html'), path);
     if (path.startsWith('p/')) {
-      const ctas = [...html.matchAll(/rel="sponsored noopener"[^>]*>[^<]*<\/a>(<p class="(buy|sticky)-note"[^>]*>[^<]*)/g)];
+      // Each buy link is followed (within the same block) by the standard sentence.
+      const ctas = [...html.matchAll(/rel="sponsored noopener"[^>]*>前往示範商店購買[\s\S]{0,700}?<p class="(buy|sticky)-note"[^>]*>([^<]*)/g)];
       assert.equal(ctas.length, 2, path);
-      assert.ok(ctas.every((c) => c[1].includes(AFFILIATE_NOTE)), path);
+      assert.ok(ctas.every((c) => c[2].startsWith(AFFILIATE_NOTE)), path);
+      assert.equal((html.match(/rel="sponsored noopener"/g) ?? []).length, 2, path);
     }
   }
   const home = r.files.get('index.html').toString();
   const main = home.slice(home.indexOf('<main'), home.indexOf('</main>'));
   assert.ok(!main.includes(full));
-  // carousel, 新品上架, MAYA 本週精選, 全部好物
+  // 熱門推薦, 新品上架, 季節精選, 全部商品 (優惠 hidden: no recorded offer)
   assert.equal(main.split(SECTION_NOTE).length - 1, 4);
-  assert.ok(main.includes('MAYA 本週精選') && main.includes('本週主題：冬日小確幸') && main.includes('探索更多'));
-  assert.ok(main.includes('探索今日好物') && main.includes('href="#all"') && main.includes('id="all"'));
+  assert.ok(main.includes('查看商品 ›') && main.includes('href="c/season.html"') && main.includes('id="all"'));
+});
+
+test('offers: recorded by OWNER/NOVA with an end time; shown only while running and fresh', () => {
+  const offer = { by: 'NOVA', at: '2026-12-20T00:00:00Z', until: '2026-12-31T16:00:00Z', text: '店家限時 9 折' };
+  for (const bad of [{ ...offer, by: 'CLAUDE' }, { ...offer, until: '2026-12-19T00:00:00Z' }, { ...offer, text: 'https://x.example' }, { ...offer, extra: 1 }]) {
+    assert.deepEqual(v(one({ offer: bad })).errs, ['RS-0001:OFFER'], JSON.stringify(bad));
+  }
+  const ok = v(one({ offer }));
+  assert.deepEqual(ok.site.home.offers.map((p) => p.id), ['RS-0001']);
+  const pages = Object.fromEntries(renderSite(ok.site).map((p) => [p.path, p.html]));
+  assert.ok(pages['index.html'].includes('DEALS') && pages['p/RS-0001.html'].includes('優惠：店家限時 9 折') && pages['c/offers.html'].includes('data-id="RS-0001"'));
+  const ended = v(one({ offer: { ...offer, until: '2026-12-20T12:00:00Z' } }));
+  assert.equal(ended.site.home.offers.length, 0);
+  assert.deepEqual(ended.warnings, ['RS-0001:OFFER_NOT_SHOWN']);
+});
+
+test('price needs the date it was read; shown with that date; older than 30 days is hidden', () => {
+  const noDate = one(); delete noDate.products[0].priceAt;
+  assert.deepEqual(v(noDate).errs, ['RS-0001:PRICE_NO_DATE']);
+  assert.deepEqual(v(one({ priceAt: 'yesterday' })).errs, ['RS-0001:PRICE_AT']);
+  const fresh = renderSite(v(one({ priceAt: '2026-12-17T07:39:26Z' })).site).find((p) => p.path === 'p/RS-0001.html').html;
+  assert.ok(fresh.includes('12/17 示範商店標價'));
+  const old = v(one({ priceAt: '2026-11-01T00:00:00Z' }));
+  assert.deepEqual(old.warnings, ['RS-0001:PRICE_NOT_SHOWN']);
+  assert.ok(!renderSite(old.site).some((p) => p.html.includes('NT$')));
+});
+
+test('verification by CLAUDE must cite its evidence; reserved collection ids and unknown icons are refused', () => {
+  const ver = { ...demoCatalog().products[0].verified, by: 'CLAUDE' };
+  assert.deepEqual(v(one({ verified: ver })).errs, ['RS-0001:VERIFIED_SHAPE']);
+  assert.equal(v(one({ verified: { ...ver, ref: 'owner export sha256 abc; link redirect checked' } })).ok, true);
+  assert.deepEqual(v(one({ verified: { ...ver, by: 'MAYA', ref: 'x' } })).errs, ['RS-0001:VERIFIED_SHAPE']);
+  for (const cat of [{ id: 'hot', name: '熱' }, { id: 'pet', name: '寵物', icon: 'dragon' }]) {
+    const c = demoCatalog(); c.categories.push(cat);
+    assert.ok(v(c).errs.includes('CATEGORY_ENTRY'), JSON.stringify(cat));
+  }
+  assert.deepEqual(checkPolicy({ ...DEMO_POLICY, contact: 'https://x.example' }).errs, ['POLICY_CONTACT']);
+  const withContact = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, contact: 'hello@rn.example' }).site).find((p) => p.path === 'contact.html').html;
+  assert.ok(withContact.includes('hello@rn.example'));
 });
 
 test('新品 badge only for items added in the last 14 days', () => {
