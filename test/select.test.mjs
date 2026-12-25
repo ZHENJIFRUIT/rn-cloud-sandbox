@@ -468,6 +468,8 @@ test('verification by CLAUDE must cite its evidence; reserved collection ids and
     assert.ok(v(c).errs.includes('CATEGORY_ENTRY'), JSON.stringify(cat));
   }
   assert.deepEqual(checkPolicy({ ...DEMO_POLICY, contact: 'https://x.example' }).errs, ['POLICY_CONTACT']);
+  assert.deepEqual(checkPolicy({ ...DEMO_POLICY, affiliateId: 'abc' }).errs, ['POLICY_AFFILIATE_ID']);
+  assert.equal(checkPolicy({ ...DEMO_POLICY, affiliateId: '12345678901' }).ok, true);
   const withContact = renderSite(v(demoCatalog(), 'release', { ...DEMO_POLICY, contact: 'hello@rn.example' }).site).find((p) => p.path === 'contact.html').html;
   assert.ok(withContact.includes('hello@rn.example'));
 });

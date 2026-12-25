@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLink, canonicalProduct, readTarget, compareTargets, landingTarget, SUB_RE } from '../select/scripts/afflink.mjs';
 
-const POL = { hosts: ['go.shop.example', 'shop.example'] };
+const POL = { hosts: ['go.shop.example', 'shop.example'], affiliateId: '12345678901' };
 const ORIGIN = 'https://shop.example/product/111/222';
 
 test('build: standard URL syntax (no stray ?&), origin canonicalised and encoded once', () => {
@@ -18,10 +18,12 @@ test('build: standard URL syntax (no stray ?&), origin canonicalised and encoded
 test('build: refuses foreign hosts, bad ids, malformed sub ids', () => {
   const ok = { policy: POL, redirHost: 'go.shop.example', origin: ORIGIN, affiliateId: '12345678901', subId: 'a-b-c-d-e' };
   for (const bad of [{ redirHost: 'evil.example' }, { origin: 'https://evil.example/product/1/2' }, { origin: 'http://shop.example/product/1/2' },
-    { origin: 'https://shop.example/search?q=1' }, { affiliateId: '14354840000x' }, { affiliateId: '' }, { subId: 'a-b-c' }, { subId: 'a b-c-d-e-f' }, { subId: 'a&x=1-b-c-d-e' }]) {
+    { origin: 'https://shop.example/search?q=1' }, { affiliateId: '14354840000x' }, { affiliateId: '' }, { subId: 'a-b-c' }, { subId: 'a b-c-d-e-f' }, { subId: 'a&x=1-b-c-d-e' }, { affiliateId: '99999999999' }]) {
     assert.throws(() => buildLink({ ...ok, ...bad }), JSON.stringify(bad));
   }
   assert.ok(SUB_RE.test('----') && !SUB_RE.test('-----'));
+  // R2 (CODEX): without a trusted id in the policy nothing is built.
+  assert.throws(() => buildLink({ ...ok, policy: { hosts: POL.hosts } }), /policy.affiliateId/);
 });
 
 test('landing page: web fallback httpUrl is read (JSON-escaped); foreign host ignored; compare checks affiliate + sub id', () => {

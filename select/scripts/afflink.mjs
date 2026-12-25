@@ -9,7 +9,7 @@
 // Rules enforced (guideline examples contain stray "?&" and spaces; this follows standard URL syntax instead):
 //   - redir host and origin host must be policy link hosts (https, no credentials, no port);
 //   - origin is reduced to https://<host>/product/<shop>/<item> (or kept if already canonical) and percent-encoded once;
-//   - affiliate id: 5–20 digits; sub id: exactly five hyphen-separated slots of [A-Za-z0-9_] (empty slots allowed), ≤ 100 chars;
+//   - affiliate id: 5–20 digits and equal to policy.affiliateId (the account's own id; any other id is refused); sub id: exactly five hyphen-separated slots of [A-Za-z0-9_] (empty slots allowed), ≤ 100 chars;
 //   - output: https://<redir-host>/an_redir?origin_link=<enc>&affiliate_id=<id>&sub_id=<sub>
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -35,6 +35,9 @@ export const SUB_RE = /^[A-Za-z0-9_]{0,40}(-[A-Za-z0-9_]{0,40}){4}$/;
 export function buildLink({ policy, redirHost, origin, affiliateId, subId }) {
   if (!hostOk(redirHost, policy)) fail(`redir host ${redirHost} not in policy hosts`);
   if (!/^\d{5,20}$/.test(affiliateId ?? '')) fail('affiliate id: 5–20 digits');
+  // Trusted id: the policy must name the account's own id, and only that id is accepted (no link for anyone else).
+  if (!policy.affiliateId) fail('policy.affiliateId (the account\'s own id) is required');
+  if (affiliateId !== policy.affiliateId) fail('affiliate id differs from policy.affiliateId');
   if (!SUB_RE.test(subId ?? '') || subId.length > 100) fail('sub id: five hyphen-separated slots of letters, digits or _');
   const p = canonicalProduct(origin, policy);
   const link = `https://${redirHost}/an_redir?origin_link=${encodeURIComponent(p.url)}&affiliate_id=${affiliateId}&sub_id=${subId}`;

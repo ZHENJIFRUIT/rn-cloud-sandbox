@@ -40,7 +40,7 @@ export const textOk = (s, max, min = 1) => typeof s === 'string' && s.trim() ===
 
 export function checkPolicy(p) {
   const errs = [];
-  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'], ['market', 'currency', 'lang', 'contact', 'analytics'])) return { ok: false, errs: ['POLICY_SHAPE'] };
+  if (!isObj(p) || !keysOk(p, ['schema', 'merchantName', 'hosts'], ['market', 'currency', 'lang', 'contact', 'analytics', 'affiliateId'])) return { ok: false, errs: ['POLICY_SHAPE'] };
   // analytics: optional, off by default. Only Cloudflare Web Analytics (free, no cookies, no personal data); the token is
   // the public beacon token shown in the page, never a secret API token.
   if ('analytics' in p && !(isObj(p.analytics) && keysOk(p.analytics, ['provider', 'token']) && p.analytics.provider === 'cloudflare'
@@ -48,6 +48,8 @@ export function checkPolicy(p) {
   // contact: optional public contact line (footer, 關於我們, 聯絡我們). An e-mail address is rendered as a mailto link;
   // anything else as plain text. Never a web link.
   if ('contact' in p && !textOk(p.contact, 60)) errs.push('POLICY_CONTACT');
+  // affiliateId: the account's own affiliate id (digits). Used only by the link tool to refuse any other id; never rendered.
+  if ('affiliateId' in p && !(typeof p.affiliateId === 'string' && /^\d{5,20}$/.test(p.affiliateId))) errs.push('POLICY_AFFILIATE_ID');
   if (p.schema !== POLICY_SCHEMA) errs.push('POLICY_SCHEMA');
   if (!textOk(p.merchantName, 12)) errs.push('POLICY_MERCHANT');
   if (!Array.isArray(p.hosts) || p.hosts.length < 1 || p.hosts.length > 5 || !p.hosts.every((h) => typeof h === 'string' && HOST_RE.test(h)) || new Set(p.hosts).size !== p.hosts.length) errs.push('POLICY_HOSTS');
