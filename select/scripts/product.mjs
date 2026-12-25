@@ -23,6 +23,7 @@
 //   "priceNote"?, "type"? (default conversion), "rank"?, "image"? { "file", "alt", "basis", "ref" } }
 import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lstatSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { validate, ICONS, TYPES, LICENSE_BASES, CHECKS, ID_RE, isoOk, LAYOUT_LIMITS, VERIFY_MAX_DAYS } from '../lib/catalog.mjs';
 import { LIMITS, checkAsset, assetRefs } from '../build.mjs';
@@ -61,15 +62,17 @@ export function nextId(catalog) {
   return `RS-${String(n + 1).padStart(4, '0')}`;
 }
 
-// Copy an image into <dir>/assets as <id>.<ext> after type and size checks. Returns the catalog src.
+// Copy an image into <dir>/assets as <id>-<content hash>.<ext> after type and size checks. Returns the catalog src.
 function importImage(dir, id, file) {
   const ext = extname(file).slice(1).toLowerCase();
   if (!MAGIC[ext]) fail(`image must be .jpg, .jpeg, .png or .webp: ${file}`);
   const st = lstatSync(file);
   if (!st.isFile()) fail(`not a regular file: ${file}`);
   if (st.size > LIMITS.image) fail(`image over ${LIMITS.image} bytes: ${file}`);
-  if (!MAGIC[ext](readFileSync(file))) fail(`file content is not ${ext}: ${file}`);
-  const src = `assets/${id.toLowerCase()}.${ext}`;
+  const buf = readFileSync(file);
+  if (!MAGIC[ext](buf)) fail(`file content is not ${ext}: ${file}`);
+  // Named by content: an import never overwrites a different file (one another product, poster or the hero may use).
+  const src = `assets/${id.toLowerCase()}-${createHash('sha256').update(buf).digest('hex').slice(0, 12)}.${ext}`;
   return { src, apply: () => copyFileSync(file, join(dir, src)), pending: src };
 }
 function imageEntry(alt, basis, ref, src) {

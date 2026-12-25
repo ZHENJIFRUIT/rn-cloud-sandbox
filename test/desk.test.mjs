@@ -80,6 +80,7 @@ test('desk R1 (CODEX): replacing or removing a photo clears the verification; a 
   assert.equal(r.code, 0, r.out);
   let p = cat(d).products[1];
   assert.equal(p.status, 'candidate'); assert.equal(p.verified, undefined);
+  assert.match(p.image.src, /^assets\/rs-\d{4}-[a-f0-9]{12}\.png$/);
   r = desk(d, 'verify', ids[2], '--by', 'OWNER'); assert.equal(r.code, 0, r.out);
   const kept = cat(d).products[2].image.src;
   r = desk(d, 'noimage', ids[2]); assert.equal(r.code, 0, r.out);
@@ -90,6 +91,19 @@ test('desk R1 (CODEX): replacing or removing a photo clears the verification; a 
   r = desk(d, 'verify', ids[1], '--by', 'OWNER');
   assert.equal(r.code, 7, r.out); assert.match(r.out, /ASSET_MISSING:assets\/gone\.png/);
   assert.equal(cat(d).products[1].status, 'candidate');
+});
+
+test('desk R3 (CODEX): replacing a photo shared with another product never changes the other product\'s file', () => {
+  const { d, ids } = setup();
+  const c = cat(d); const shared = c.products[0].image.src; c.products[2].image.src = shared; writeFileSync(join(d, 'catalog.json'), JSON.stringify(c));
+  const before = readFileSync(join(d, shared));
+  writeFileSync(join(d, 'r.png'), png(5, 5, () => [9, 9, 9]));
+  const r = desk(d, 'image', ids[0], join(d, 'r.png'), '--alt', '替換', '--basis', 'own', '--ref', 'TEST');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(readFileSync(join(d, shared)), before);
+  const after = cat(d);
+  assert.notEqual(after.products[0].image.src, shared);
+  assert.equal(after.products[2].image.src, shared); assert.equal(after.products[2].status, 'verified');
 });
 
 test('scan-public: built demo site is clean; a stray e-mail, foreign host, key or denied word fails', () => {
