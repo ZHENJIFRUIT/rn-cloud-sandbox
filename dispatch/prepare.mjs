@@ -1,0 +1,32 @@
+// RN-INFRA-009 coordinator preflight. Pure; no network, comments, or permission changes.
+// The caller must supply fresh, independently verified inputs. In particular, absence
+// is explicitly acknowledged by Owner: never infer it from a clock or lack of messages.
+import { decideDuty, dutyState, lintPublic, quotaOk } from './duty.mjs';
+
+export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, refComment,
+  now, grant, ledger, stop, ownerAway, rate, routineVerified, inbox }) {
+  const fail = (reason) => ({ ok: false, reason });
+  if (ownerAway !== true) return fail('OWNER_AWAY_UNCONFIRMED');
+  if (stop?.stop !== false) return fail('STOP_OR_UNKNOWN');
+  if (routineVerified !== true) return fail('ROUTINE_UNVERIFIED');
+  if (!quotaOk(rate)) return fail('QUOTA_UNKNOWN_OR_LOW');
+  if (!Array.isArray(ledger?.entries)) return fail('LEDGER_UNREADABLE');
+  if (!dutyState(grant, seat, now).open) return fail('DUTY_CLOSED');
+  if (!['CLAUDE','MAYA'].includes(seat) || inbox?.number !== ({CLAUDE:10,MAYA:11})[seat] ||
+      inbox?.title !== `[RN-INBOX] ${seat}`) return fail('WRONG_INBOX');
+  if (![eventId, kind, taskId].every((x) => typeof x === 'string' && /^[A-Za-z0-9-]+$/.test(x))) return fail('INVALID_FIELDS');
+  const lines = [`【NOVA｜DISPATCH｜${taskId}】`, `RN-DISPATCH | ${eventId} | ${seat} | ${kind} | ${taskId}`];
+  if (kind === 'storefront-compliance') {
+    if (typeof productId !== 'string' || !/^RS-\d{4}$/.test(productId) ||
+        typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_COMPLIANCE_SCOPE');
+    lines.push('target: RN-SELECT','operation: suspend-product',`product: ${productId}`,`ref-comment: ${refComment}`);
+  } else if (refComment !== undefined) {
+    if (typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_REF');
+    lines.push(`ref-comment: ${refComment}`);
+  }
+  const body = lines.join('\n');
+  const d = decideDuty(ledger,{ id: 0, user: { login: 'ZHENJIFRUIT' }, body, created_at: now, updated_at: now },inbox,{now,seat},grant);
+  if (!d.ok) return fail(d.reason);
+  if (!lintPublic(body).ok) return fail('PUBLIC_LINT');
+  return { ok: true, body, inbox: inbox.number, eventId, taskId }; // not sent; actual inbox validation still applies
+}
