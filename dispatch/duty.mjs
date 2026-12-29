@@ -8,11 +8,11 @@
 //     "activates": "<ISO>", "expires": "<ISO>", "kinds": [...], "dailyTasks": 4, "revoked": false }
 // Fail closed: any unknown key, missing field, bad time, too-long span, kind outside the seat whitelist or cap
 // above the seat maximum makes the grant invalid, and an invalid grant never falls back to the window.
-import { baseChecks, taipeiDay } from './protocol.mjs';
+import { baseChecks, liveLines, taipeiDay } from './protocol.mjs';
 
 export const DUTY_MAX_DAYS = 7;
-export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis'] };
-export const DUTY_DAILY_TASKS = { MAYA: 4 };
+export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis'], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
+export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 4 };
 // One original attempt plus one retry per task id. A retry (same task id, new event id) is not a new task and
 // does not count toward the daily cap; it is only allowed after the earlier attempt failed or timed out.
 export const DUTY_ATTEMPTS_PER_TASK = 2;
@@ -40,7 +40,7 @@ export function dutyState(g, seat, now) {
   if (keys.length !== GRANT_KEYS.length || !GRANT_KEYS.every((k) => keys.includes(k))) return bad;
   if (g.revoked !== false) return { open: false, code: 3, reason: 'DUTY_REVOKED' };
   const allowed = DUTY_KINDS[seat];
-  if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || !/^\d{6,}$/.test(`${g.approval}`)) return bad;
+  if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || (typeof g.approval !== 'string' || !/^\d{6,}$/.test(g.approval))) return bad;
   if (!strictIso(g.activates) || !strictIso(g.expires)) return bad;
   const a = Date.parse(g.activates); const e = Date.parse(g.expires); const t = Date.parse(now);
   if (Number.isNaN(a) || Number.isNaN(e) || Number.isNaN(t) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
@@ -54,10 +54,34 @@ export function dutyState(g, seat, now) {
 const dutyEntries = (ledger, seat) => (ledger.entries ?? []).filter((e) => e.seat === seat && e.mode === 'duty');
 const closedIds = (mine) => new Set(mine.filter((e) => e.result === 'done' || e.result === 'failed').map((e) => e.commentId));
 
+// RN-INFRA-009 initial operational contract. A CLAUDE compliance dispatch is a draft-only
+// product suspension, not permission to deploy, log in, change money or execute arbitrary instructions.
+export function complianceScope(comment, p) {
+  if (p.kind !== 'storefront-compliance') return { ok: true };
+  const lines = liveLines(comment.body).filter((l) => l.trim());
+  const rest = lines.filter((l) => !/^\s*【NOVA｜DISPATCH｜/.test(l) && !/^\s*RN-DISPATCH\s*\|/.test(l));
+  const ref = rest.filter((l) => /^ref-comment: [1-9]\d{5,}$/.test(l));
+  const product = rest.filter((l) => /^product: RS-\d{4}$/.test(l));
+  if (p.seat !== 'CLAUDE' || !/^RN-SELECT-(?:SAFETY-)?\d{3,4}$/.test(p.taskId)
+      || rest.length !== 4 || ref.length !== 1 || product.length !== 1
+      || rest.filter((l) => l === 'target: RN-SELECT').length !== 1
+      || rest.filter((l) => l === 'operation: suspend-product').length !== 1) {
+    return { ok: false, code: 7, reason: 'INVALID_COMPLIANCE_SCOPE', eventId: p.eventId };
+  }
+  return { ok: true, operation: 'suspend-product', productId: product[0].slice(9), refComment: ref[0].slice(13) };
+}
+
+function dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant) {
+  const p = baseChecks(ledger, comment, inbox, { now, seat, kinds: grant.kinds, mode: 'duty' });
+  if (!p.ok) return p;
+  const scope = complianceScope(comment, p);
+  return scope.ok ? { ...p, ...scope } : scope;
+}
+
 export function decideDuty(ledger, comment, inbox, { now, seat }, grant) {
   const s = dutyState(grant, seat, now);
   if (!s.open) return s;
-  const p = baseChecks(ledger, comment, inbox, { now, seat, kinds: grant.kinds, mode: 'duty' });
+  const p = dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant);
   if (!p.ok) return p;
   const mine = dutyEntries(ledger, seat);
   const day = taipeiDay(now); const t = Date.parse(now);
@@ -89,12 +113,13 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
   if (result === 'claimed') {
     const d = decideDuty(ledger, comment, inbox, { now, seat }, grant);
     if (!d.ok) return d;
-    return add({ result, commentId: d.commentId, eventId: d.eventId, taskId: d.taskId, kind: d.kind, retry: d.retry });
+    return add({ result, commentId: d.commentId, eventId: d.eventId, taskId: d.taskId, kind: d.kind, retry: d.retry, ...(d.operation ? { operation: d.operation, productId: d.productId, refComment: d.refComment } : {}) });
   }
   if (result === 'done' || result === 'failed') {
     const mine = dutyEntries(ledger, seat);
     const claim = mine.find((e) => e.result === 'claimed' && e.commentId === comment?.id);
     if (!claim) return { ok: false, code: 2, reason: 'NO_CLAIM' };
+    if (claim.grant !== grant.approval || !grant.kinds.includes(claim.kind)) return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
     if (closedIds(mine).has(claim.commentId)) return { ok: false, code: 6, reason: 'DUPLICATE' };
     if (result === 'done' && Date.parse(now) - Date.parse(claim.at) > TASK_MAX_MIN * 60_000) return { ok: false, code: 5, reason: 'TASK_TIME_LIMIT' };
     return add({ result, commentId: claim.commentId, eventId: claim.eventId, taskId: claim.taskId, kind: claim.kind });
@@ -110,11 +135,28 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
   }
   if (result === 'rejected') {
     if (entries.some((e) => e.commentId === comment?.id)) return { ok: false, code: 6, reason: 'DUPLICATE' };
-    const d = baseChecks(ledger, comment, inbox, { now, seat, kinds: grant.kinds, mode: 'duty' });
+    const d = dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant);
     if (d.code !== 7) return { ok: false, code: d.code === 0 ? 2 : d.code, reason: d.code === 0 ? 'NOT_INVALID' : d.reason };
     return add({ result, commentId: comment.id, eventId: d.eventId ?? null, taskId: null, note: d.reason });
   }
   return { ok: false, code: 2, reason: 'USAGE' };
+}
+
+// Revalidate a live claim before a worker makes a draft-side effect. A renewed grant cannot
+// silently inherit an earlier claim. The CLI reads the ledger and STOP from GitHub first.
+export function authorizeClaim(ledger, commentId, seat, now, grant) {
+  const s = dutyState(grant, seat, now);
+  if (!s.open) return s;
+  const mine = dutyEntries(ledger, seat);
+  const c = mine.find((e) => e.result === 'claimed' && e.commentId === commentId);
+  if (!c) return { ok: false, code: 3, reason: 'NO_CLAIM' };
+  if (c.grant !== grant.approval || !grant.kinds.includes(c.kind)) return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
+  if (closedIds(mine).has(commentId)) return { ok: false, code: 3, reason: 'CLAIM_CLOSED' };
+  const age = Date.parse(now) - Date.parse(c.at);
+  if (!Number.isFinite(age) || age < 0 || age >= (TASK_MAX_MIN - DUTY_WRITE_MARGIN_MIN) * 60_000) {
+    return { ok: false, code: 3, reason: 'TASK_TIME_LIMIT' };
+  }
+  return { ok: true, code: 0, reason: 'CLAIM_OPEN', eventId: c.eventId, taskId: c.taskId, kind: c.kind, productId: c.productId, refComment: c.refComment };
 }
 
 // GitHub REST /rate_limit body → is the free quota still above the floor?
