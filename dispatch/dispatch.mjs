@@ -23,7 +23,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { MAX_AGE_MIN, windowState, gatedDecide, gatedRecord } from './protocol.mjs';
-import { dutyState, decideDuty, recordDuty, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
+import { dutyState, decideDuty, recordDuty, authorizeClaim, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
 
 export const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 export const CANON = 'rn-pilot/intake-001';
@@ -129,7 +129,7 @@ function main(argv) {
   const seat = arg('--seat');
   // Always the real clock: no time override exists, so an expired window or grant cannot be reopened.
   const clock = () => new Date().toISOString();
-  if (!['find', 'check', 'record', 'stop', 'quota'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
+  if (!['find', 'check', 'record', 'stop', 'quota', 'work-check'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
   // The window is re-read on every use: an atomic write re-checks out the ledger branch between reads.
   const gateState = () => {
     const stop = stopState({ remote: remoteStop, seat });
@@ -166,6 +166,18 @@ function main(argv) {
   }
   const id = Number(arg('--comment-id'));
   if (!Number.isInteger(id) || id < 1) out({ ok: false, code: 2, reason: 'USAGE' });
+  if (cmd === 'work-check') {
+    if (auth.mode !== 'duty') out({ ok: false, code: 3, reason: 'DUTY_REQUIRED' });
+    let ledger;
+    try {
+      const current = ghJson(`repos/${REPO}/contents/dispatch/ledger.json?ref=${LEDGER_BRANCH}`);
+      ledger = JSON.parse(Buffer.from(current.content.replace(/\s+/g, ''), 'base64').toString('utf8'));
+      if (!Array.isArray(ledger.entries)) throw new Error('bad ledger');
+    } catch { out({ ok: false, code: 3, reason: 'LEDGER_UNREADABLE' }); }
+    auth = gate();
+    if (auth.mode !== 'duty') out({ ok: false, code: 3, reason: 'DUTY_REQUIRED' });
+    out(authorizeClaim(ledger, id, seat, clock(), auth.grant));
+  }
   let comment; let inbox;
   try {
     comment = ghJson(`repos/${REPO}/issues/comments/${id}`);
