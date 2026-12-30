@@ -25,7 +25,7 @@ import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, lsta
 import { join, resolve, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { validate, ICONS, TYPES, LICENSE_BASES, CHECKS, ID_RE, isoOk, LAYOUT_LIMITS, VERIFY_MAX_DAYS } from '../lib/catalog.mjs';
+import { validate, SAFETY_HOLDS, ICONS, TYPES, LICENSE_BASES, CHECKS, ID_RE, isoOk, LAYOUT_LIMITS, VERIFY_MAX_DAYS } from '../lib/catalog.mjs';
 import { LIMITS, checkAsset, assetRefs } from '../build.mjs';
 
 const MAGIC = {
@@ -57,9 +57,10 @@ export function load(dir) {
 }
 const find = (catalog, id) => catalog.products.find((p) => p.id === id) ?? fail(`no product ${id}`);
 export function nextId(catalog) {
-  const n = Math.max(100, ...catalog.products.map((p) => Number(p.id.slice(3))));
-  if (n >= 9999) fail('no ids left');
-  return `RS-${String(n + 1).padStart(4, '0')}`;
+  let n = Math.max(100, ...catalog.products.map((p) => Number(p.id.slice(3))));
+  let id;
+  do { if (n >= 9999) fail('no ids left'); id = `RS-${String(++n).padStart(4, '0')}`; } while (SAFETY_HOLDS.includes(id));
+  return id;
 }
 
 // Copy an image into <dir>/assets as <id>-<content hash>.<ext> after type and size checks. Returns the catalog src.
@@ -171,6 +172,7 @@ export function run(state, dir, cmd, args, now) {
     case 'verify': {
       const [o, rest] = opts(args, ['by', 'ref', 'fail']);
       const p = find(catalog, rest[0] ?? fail('verify <id> --by ...'));
+      if (SAFETY_HOLDS.includes(p.id)) fail(`${p.id} SAFETY_HOLD: reviewed release required`);
       const failed = o.fail ? o.fail.split(',') : [];
       for (const f of failed) if (!CHECKS.includes(f)) fail(`--fail takes ${CHECKS.join(',')}`);
       p.verified = { by: o.by ?? fail('verify needs --by'), at: now, ...(o.ref ? { ref: o.ref } : {}), checks: Object.fromEntries(CHECKS.map((c) => [c, !failed.includes(c)])) };
@@ -181,6 +183,7 @@ export function run(state, dir, cmd, args, now) {
     case 'off': { const p = find(catalog, args[0] ?? fail('off <id>')); p.status = 'retired'; dropFromHome(p.id); msg = `${p.id} unlisted`; break; }
     case 'on': {
       const p = find(catalog, args[0] ?? fail('on <id>'));
+      if (SAFETY_HOLDS.includes(p.id)) fail(`${p.id} SAFETY_HOLD: reviewed release required`);
       if (!p.verified) fail(`${p.id} has no verification: run verify`);
       p.status = 'verified'; msg = `${p.id} listed`; break;
     }
@@ -202,7 +205,7 @@ export function run(state, dir, cmd, args, now) {
       if (!['recommend', 'seasonal'].includes(slot) || !['add', 'remove'].includes(op) || !id) fail('home <recommend|seasonal> <add|remove> <id>');
       const p = find(catalog, id);
       const a = (lay[slot] ??= []);
-      if (op === 'add') { if (p.status !== 'verified') fail(`${id} is not listed (status ${p.status})`); if (!a.includes(id)) a.push(id); }
+      if (op === 'add') { if (SAFETY_HOLDS.includes(p.id)) fail(`${id} SAFETY_HOLD`); if (p.status !== 'verified') fail(`${id} is not listed (status ${p.status})`); if (!a.includes(id)) a.push(id); }
       else lay[slot] = a.filter((x) => x !== id);
       msg = `${slot}: ${lay[slot].join(', ') || '(empty)'}`; break;
     }

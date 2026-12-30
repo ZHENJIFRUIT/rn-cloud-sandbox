@@ -130,7 +130,7 @@ test('rendering: escaped text, disclosure + CSP on every page, internal type nev
     for (const f of html.matchAll(/<form[^>]*>/g)) assert.match(f[0], /^<form class="search[^"]*" action="(\.\.\/|\/)?search\.html" method="get" role="search">$/, path);
     for (const m of html.matchAll(/https?:\/\/[^"'\s<]+/g)) assert.match(m[0], /^https:\/\/shop\.example\/item\/RS-0\d{3}$/, `${path} ${m[0]}`);
   }
-  const sample = pages.find((p) => p.path === 'p/RS-0101.html').html;
+  const sample = pages.find((p) => p.path === 'p/RS-0104.html').html;
   assert.ok(sample.includes('樣本・尚未上架') && !sample.includes('shop.example'));
   const live = pages.find((p) => p.path === 'p/RS-0002.html').html;
   assert.equal(live.match(/rel="sponsored noopener"/g).length, 2);
@@ -295,13 +295,13 @@ test('layout: validated separately; unknown ids fail, unlisted ids are skipped a
     [{ ...DEMO_LAYOUT, heroTitle: 'https://x.example' }, 'LAYOUT_HERO_TITLE'], [{ ...DEMO_LAYOUT, videos: ['RS-9999'] }, 'LAYOUT_UNKNOWN_ID:RS-9999']]) {
     assert.deepEqual(v(c, 'release', DEMO_POLICY, DEMO_NOW, bad).errs, [err], err);
   }
-  // RS-0101 candidate, RS-0102 draft: skipped in release; candidate kept in preview.
-  const lay = { ...DEMO_LAYOUT, recommend: ['RS-0001', 'RS-0101', 'RS-0102'] };
+  // RS-0104 candidate, RS-0102 draft: skipped in release; candidate kept in preview.
+  const lay = { ...DEMO_LAYOUT, recommend: ['RS-0001', 'RS-0104', 'RS-0102'] };
   const rel = v(c, 'release', DEMO_POLICY, DEMO_NOW, lay);
   assert.deepEqual(rel.site.home.recommend.map((p) => p.id), ['RS-0001']);
-  assert.deepEqual(rel.warnings, ['LAYOUT_SKIPPED:RS-0101', 'LAYOUT_SKIPPED:RS-0102']);
+  assert.deepEqual(rel.warnings, ['LAYOUT_SKIPPED:RS-0104', 'LAYOUT_SKIPPED:RS-0102']);
   const pre = v(c, 'preview', DEMO_POLICY, DEMO_NOW, lay);
-  assert.deepEqual(pre.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0101']);
+  assert.deepEqual(pre.site.home.recommend.map((p) => p.id), ['RS-0001', 'RS-0104']);
 });
 
 test('home V4: editorial 熱門推薦, new arrivals by date, seasonal from layout, offers hidden when none, video placeholder', () => {
@@ -355,7 +355,7 @@ test('price: whole TWD amount, shown only on live products; candidates say 價�
   const r = v(c, 'preview');
   const pages = Object.fromEntries(renderSite(r.site).map((p) => [p.path, p.html]));
   assert.ok(pages['p/RS-0001.html'].includes(`NT$${c.products[0].price.toLocaleString('en-US')}`));
-  assert.ok(pages['p/RS-0101.html'].includes('價格待核對') && !pages['p/RS-0101.html'].includes('NT$999'));
+  assert.ok(pages['p/RS-0104.html'].includes('價格待核對') && !pages['p/RS-0104.html'].includes('NT$999'));
   const usd = v(one({ currency: 'USD', price: 20 }));
   assert.ok(!renderSite(usd.site).some((p) => /NT\$20\b|USD|\$20/.test(p.html)));
 });
@@ -383,7 +383,7 @@ test('generated (AI) product images: labelled 示意圖 in preview, refused in r
   assert.deepEqual(v(one({ image: { ...img, ai: 'yes' } })).errs, ['RS-0001:IMAGE_AI']);
   const pre = v(one({ image: img }, demoCatalog().products[100]), 'preview');
   assert.equal(pre.ok, true, pre.errs?.join());
-  assert.ok(renderSite(pre.site).find((p) => p.path === 'p/RS-0101.html').html.includes('badge-ai'));
+  assert.ok(renderSite(pre.site).find((p) => p.path === 'p/RS-0104.html').html.includes('badge-ai'));
 });
 
 test('hero image: layout-controlled, rights recorded, asset checked; generated scenes are captioned; default scene has no product', () => {
@@ -535,4 +535,34 @@ test('analytics: off by default (nothing from other origins); Cloudflare beacon 
     assert.ok(html.includes("script-src 'self' https://static.cloudflareinsights.com;") && html.includes('connect-src https://cloudflareinsights.com;'), path);
   }
   assert.ok(on.find((p) => p.path === 'privacy.html').html.includes('Cloudflare Web Analytics'));
+});
+
+
+test('RN-SELECT-SAFETY-001: held SKU cannot reappear in any release or preview route, even if verified', () => {
+  const dir = writeDemoDir();
+  const catalog = JSON.parse(readFileSync(join(dir, 'catalog.json'), 'utf8'));
+  const product = catalog.products[0];
+  product.id = 'RS-0101';
+  product.name = 'TEST-HOLD-UNIQUE';
+  product.link = { url: 'https://shop.example/item/hold-unique' };
+  writeFileSync(join(dir, 'catalog.json'), JSON.stringify(catalog));
+  const layout = { ...DEMO_LAYOUT, recommend: ['RS-0101','RS-0002'], featured: ['RS-0101'], seasonal: ['RS-0101'] };
+  writeFileSync(join(dir, 'layout.json'), JSON.stringify(layout));
+  for (const mode of ['release','preview']) {
+    const r = build({catalogDir:dir,mode,now:DEMO_NOW});
+    assert.equal(r.ok,true,r.errs?.join());
+    assert.equal(r.summary.live,99);
+    assert.ok(r.summary.warnings.includes('RS-0101:SAFETY_HOLD'));
+    assert.ok(!r.files.has('p/RS-0101.html'));
+    for (const [path,buf] of r.files) {
+      if (!path.endsWith('.html')) continue;
+      const html=buf.toString();
+      for (const value of ['RS-0101','TEST-HOLD-UNIQUE','hold-unique']) assert.ok(!html.includes(value),path+' '+value);
+    }
+    assert.ok(r.files.get('p/RS-0002.html').toString().includes('https://shop.example/item/RS-0002'));
+    const manifest=JSON.parse(r.files.get('build-manifest.json'));
+    assert.ok(!('p/RS-0101.html' in manifest.files));
+  }
+  const c=demoCatalog(); c.products=[{...c.products[0],id:'RS-0101'}];
+  assert.deepEqual(v(c).errs,['RELEASE_EMPTY'],'do not publish an empty store when every product is held');
 });
