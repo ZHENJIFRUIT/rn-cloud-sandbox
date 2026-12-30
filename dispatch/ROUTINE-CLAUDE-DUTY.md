@@ -20,18 +20,21 @@ Do not use this draft prompt as authority to run or change any STOP.
   existing source/catalog/production branches. No actual live publish in this pilot.
 - Before EVERY draft-side effect (file write, commit, push, PR creation, review request) first run
   node dispatch/dispatch.mjs work-check --seat CLAUDE --comment-id <C> from the guard checkout.
-  On nonzero, stop. Before claim/receipt ledger writes use record --push; before other receipt comments
+  Work-check binds to the full grant fingerprint and the actual runtime session,
+  read directly from CLAUDE_CODE_REMOTE_SESSION_ID. Do not set, substitute or fabricate it;
+  missing/unknown or mismatch → stop. Before claim/receipt ledger writes use record --push; before other receipt comments
   run stop --seat CLAUDE and lint-public. A claim expires; stop if approaching limit. 50 min work,
   max 3 in-session fixes, one task at a time, four distinct tasks per Taipei day, at most one retry.
 - Use only existing git/gh REST and local tools for these repos. No new integrations.
 - If a requested action cannot be done inside these limits, use FAILED/BLOCKED; do not bypass.
 
 ## Flow
-1. Fetch and checkout rn-pilot/dispatch-001. Read STOP via stop --seat CLAUDE; require duty mode.
+1. Require a nonempty actual CLAUDE_CODE_REMOTE_SESSION_ID supplied by the runtime; absent → stop.
+   Fetch and checkout rn-pilot/dispatch-001. Read STOP via stop --seat CLAUDE; require duty mode.
    Resolve comment id from event, or find --seat CLAUDE. Check free REST quota, then
    check --seat CLAUDE --comment-id C; must report authMode duty. Invalid: record rejected; capped:
    record blocked; STOP, stale, duplicate, other seat/unreadable: exit silently. Never retry a stale event.
-2. Atomically record claimed --push with real session ID; if rejected, exit. Post ACK and RN-HB on #2
+2. Atomically record claimed --push (the CLI uses the runtime session directly); if rejected, exit. Post ACK and RN-HB on #2
    referencing event, comment, claim SHA and session. Never claim success merely because triggered.
 3. ack-smoke: run existing unit tests, report real pass/fail; no other repository changes.
 4. storefront-compliance: guard must return operation suspend-product, RS-xxxx, refComment.
