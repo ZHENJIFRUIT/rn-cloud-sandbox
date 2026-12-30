@@ -10,9 +10,10 @@
 // above the seat maximum makes the grant invalid, and an invalid grant never falls back to the window.
 import { createHash } from 'node:crypto';
 import { baseChecks, liveLines, taipeiDay } from './protocol.mjs';
+import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachScope } from './merchant-outreach.mjs';
 
 export const DUTY_MAX_DAYS = 7;
-export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis'], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
+export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis', OUTREACH_KIND], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
 export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 4 };
 // One original attempt plus one retry per task id. A retry (same task id, new event id) is not a new task and
 // does not count toward the daily cap; it is only allowed after the earlier attempt failed or timed out.
@@ -47,6 +48,8 @@ export function dutyState(g, seat, now) {
   if (Number.isNaN(a) || Number.isNaN(e) || Number.isNaN(t) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
   if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return bad;
   if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > DUTY_DAILY_TASKS[seat]) return bad;
+  // This time-limited special grant cannot also reopen other duty kinds.
+  if (g.kinds.includes(OUTREACH_KIND) && (seat !== 'MAYA' || g.approval !== OUTREACH_APPROVAL || g.kinds.length !== 1 || g.dailyTasks > 4)) return bad;
   if (t < a) return { open: false, code: 3, reason: 'DUTY_NOT_ACTIVE' };
   if (t >= e - DUTY_WRITE_MARGIN_MIN * 60_000) return { open: false, code: 3, reason: 'DUTY_EXPIRED' };
   return { open: true };
@@ -96,7 +99,9 @@ function dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant) {
   const p = baseChecks(ledger, comment, inbox, { now, seat, kinds: grant.kinds, mode: 'duty' });
   if (!p.ok) return p;
   const scope = complianceScope(comment, p);
-  return scope.ok ? { ...p, ...scope } : scope;
+  if (!scope.ok) return scope;
+  const outreach = outreachScope(comment, p, grant);
+  return outreach.ok ? { ...p, ...scope, ...outreach } : outreach;
 }
 
 export function decideDuty(ledger, comment, inbox, { now, seat }, grant) {
@@ -181,6 +186,27 @@ export function authorizeClaim(ledger, commentId, seat, now, grant, session) {
     return { ok: false, code: 3, reason: 'TASK_TIME_LIMIT' };
   }
   return { ok: true, code: 0, reason: 'CLAIM_OPEN', eventId: c.eventId, taskId: c.taskId, kind: c.kind, productId: c.productId, refComment: c.refComment };
+}
+
+// Coordinator relay validates durable completed draft handoff against the current canonical grant.
+// This does not grant the coordinator the worker's session; it checks recorded equal sessions.
+// Relay still must verify private draft commit, seller, sender, reservation, STOP and live provider capability.
+export function authorizeOutreachHandoff(ledger, eventId, now, grant) {
+  const state = dutyState(grant, 'MAYA', now);
+  if (!state.open || !grant.kinds.includes(OUTREACH_KIND)) return {ok:false, reason:'OUTREACH_GRANT_CLOSED'};
+  if (!Array.isArray(ledger?.entries)) return {ok:false, reason:'LEDGER_UNREADABLE'};
+  const same = dutyEntries(ledger,'MAYA').filter(e=>e.eventId===eventId);
+  const claims = same.filter(e=>e.result==='claimed');
+  const done = same.filter(e=>e.result==='done');
+  if (claims.length!==1 || done.length!==1 || same.some(e=>e.result==='failed')) return {ok:false,reason:'HANDOFF_INCOMPLETE'};
+  const c=claims[0], d=done[0];
+  if (c.kind!==OUTREACH_KIND || d.kind!==OUTREACH_KIND || c.commentId!==d.commentId ||
+      c.taskId!==d.taskId || c.refComment!==OUTREACH_APPROVAL || c.operation!=='prepare-photo-rights-request' ||
+      c.grantFingerprint!==d.grantFingerprint || d.grant!==grant.approval || c.session!==d.session ||
+      !claimBinding(c, grant, d.session, now).ok || !strictIso(d.at) || Date.parse(d.at)<Date.parse(c.at) ||
+      Date.parse(d.at)>Date.parse(now) || Date.parse(d.at)-Date.parse(c.at)>TASK_MAX_MIN*60000 ||
+      d.note!=='maya/'+eventId) return {ok:false,reason:'HANDOFF_BINDING_MISMATCH'};
+  return {ok:true,kind:c.kind,productId:c.productId,eventId,grantFingerprint:c.grantFingerprint,privateBranch:d.note};
 }
 
 // GitHub REST /rate_limit body → is the free quota still above the floor?
