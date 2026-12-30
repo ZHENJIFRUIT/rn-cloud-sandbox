@@ -2,6 +2,7 @@
 // The caller must supply fresh, independently verified inputs. In particular, absence
 // is explicitly acknowledged by Owner: never infer it from a clock or lack of messages.
 import { decideDuty, dutyState, lintPublic, quotaOk } from './duty.mjs';
+import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachTaskId } from './merchant-outreach.mjs';
 
 export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, refComment,
   now, grant, ledger, stop, ownerAway, rate, routineVerified, inbox }) {
@@ -20,6 +21,9 @@ export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, re
     if (typeof productId !== 'string' || !/^RS-\d{4}$/.test(productId) ||
         typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_COMPLIANCE_SCOPE');
     lines.push('target: RN-SELECT','operation: suspend-product',`product: ${productId}`,`ref-comment: ${refComment}`);
+  } else if (kind === OUTREACH_KIND) {
+    if (seat !== 'MAYA' || refComment !== OUTREACH_APPROVAL || !outreachTaskId(productId) || taskId !== outreachTaskId(productId)) return fail('INVALID_OUTREACH_SCOPE');
+    lines.push('target: RN-SELECT','operation: prepare-photo-rights-request',`product: ${productId}`,`ref-comment: ${refComment}`);
   } else if (refComment !== undefined) {
     if (typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_REF');
     lines.push(`ref-comment: ${refComment}`);
