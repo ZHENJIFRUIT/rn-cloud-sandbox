@@ -246,7 +246,7 @@ test('CODEX R5 P2: no write may start in the last minutes of the window', () => 
   assert.equal(windowState(WIN, new Date(closes - WINDOW_WRITE_MARGIN_MIN * 60_000).toISOString()).reason, 'WINDOW_CLOSED');
   assert.equal(windowState(WIN, new Date(closes - WINDOW_WRITE_MARGIN_MIN * 60_000 - 1000).toISOString()).open, true);
   const src = readFileSync(new URL('../dispatch/dispatch.mjs', import.meta.url), 'utf8');
-  assert.match(src, /gate\(\); \/\/ last check immediately before the write\n  writeFileSync\(LEDGER/);
+  assert.match(src, /validateMutation\(r, gate\(\)\); \/\/ last check immediately before the write\n  if \(!last.ok\) out\(last\);\n  writeFileSync\(LEDGER/);
 });
 
 test('CODEX R6 P1: the pre-write gate re-reads STOP (local and canonical) every time', () => {
