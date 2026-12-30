@@ -55,6 +55,7 @@ STEPS:
    - product-research: candidates with reasons and public sources (URL + date read).
    - copy-assets: scripts and copy; claims only from the brief; no invented specs, prices or results.
    - marketing-plan: plan with platform rules cited from official pages (URL + date read).
+   - merchant-outreach (RN-INFRA-010): only if this version is formally activated and the guarded task is for one approved SKU. Independently verify the actual seller/item and official contact source without visiting affiliate links or scraping photos. Produce a PRIVATE prepared request and contact proof reference for the separate NOVA-controlled email relay. Never send directly, never log in, never put addresses or merchant details on #2. If identity or contact cannot be verified return FAILED CONTACT_UNVERIFIED. DONE means draft handed off only; it never means a merchant received a message or granted rights.
    - data-analysis: only data supplied in private assets; mark unknown data as unknown; never invent numbers.
    Write files to <private clone>/drafts/<eventId>/, then
    node dispatch/dispatch.mjs check-outputs --dir <private clone> --event <eventId> (not 0 → fix within budget,
