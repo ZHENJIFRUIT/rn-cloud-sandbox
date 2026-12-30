@@ -2,6 +2,7 @@
 // Simulated device check (NOT a real-device acceptance): headless Chrome over the DevTools protocol, three sizes:
 // phone 390×844 (DPR 3, touch, iPhone UA), tablet 820×1180, computer 1280×900. Needs a server on a built folder.
 //   node select/scripts/browser-check.mjs <screenshotDir> [baseUrl] [chromePath] [--q <search term that matches>] [--analytics]
+// --expect-main-images N: strict all-product photo check in phone and desktop Chromium viewports.
 // --analytics: the site has Cloudflare Web Analytics on. Requests to its two hosts are then allowed (and recorded with
 // their HTTP status); every page must carry exactly one beacon script, and at least one beacon report must be accepted.
 // Every page and size: no horizontal overflow, footer disclosure visible, no console/CSP error, no request to any
@@ -12,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { validPhotoCardInventory } from './photo-browser.mjs';
 
 const argv = process.argv.slice(2);
 const qi = argv.indexOf('--q');
@@ -20,6 +22,11 @@ const ai = argv.indexOf('--analytics');
 const ANALYTICS = ai >= 0 && !!argv.splice(ai, 1);
 const ci = argv.indexOf('--contact');
 const CONTACT = ci >= 0 ? argv.splice(ci, 2)[1] : null; // expected footer mailto address, if the site has one
+// Strict photo acceptance: require the expected catalogue count, then decode every card and detail
+// image at both phone and desktop sizes. This is simulated Chromium, not physical iPhone/Safari.
+const pi = argv.indexOf('--expect-main-images');
+const PHOTO_COUNT = pi >= 0 ? Number(argv.splice(pi, 2)[1]) : null;
+if (pi >= 0 && (!Number.isSafeInteger(PHOTO_COUNT) || PHOTO_COUNT < 1)) throw new Error('--expect-main-images requires a positive product count');
 const CF_HOSTS = ['static.cloudflareinsights.com', 'cloudflareinsights.com'];
 const cf = new Map(); // requestId → { url, method, status }
 const [outDir = '.', base = 'http://127.0.0.1:8790/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = argv;
@@ -30,6 +37,7 @@ const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws;
 for (let i = 0; i < 50 && !ws; i++) { try { const v = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); ws = v.find((t) => t.type === 'page')?.webSocketDebuggerUrl; } catch { await sleep(200); } }
+if (!ws) { proc.kill(); throw new Error('Chromium CDP endpoint unavailable; browser acceptance NOT RUN'); }
 const sock = new WebSocket(ws);
 await new Promise((r) => sock.addEventListener('open', r));
 let id = 0;
@@ -89,7 +97,7 @@ async function visit(sz, name, path, check = () => true, { full = false } = {}) 
   await send('Page.navigate', { url: new URL(path, base).href });
   await sleep(900);
   const r = await evalJs(probe);
-  const sizeOk = sz === 'phone' ? r.tabbar !== (name === 'product') && !r.topnav && (r.perRow === 0 || r.perRow === 2) && r.small.length === 0
+  const sizeOk = sz === 'phone' ? r.tabbar !== (name === 'product' || name.startsWith('product-photo-')) && !r.topnav && (r.perRow === 0 || r.perRow === 2) && r.small.length === 0
     : sz === 'desktop' ? !r.tabbar && r.topnav && (r.perRow === 0 || (r.perRow >= 4 && r.perRow <= 7)) : !r.tabbar && r.topnav;
   const extrasOk = r.beacons === (ANALYTICS ? 1 : 0) && r.mail === (CONTACT ? `mailto:${CONTACT}` : null);
   results.push({ size: sz, page: name, ok: !r.overflow && r.circlesReachable && r.disclosure && sizeOk && extrasOk && check(r), ...r });
@@ -107,6 +115,46 @@ for (const sz of ['phone', 'tablet', 'desktop']) {
   await visit(sz, 'category', cat);
   await visit(sz, 'product', prod, (r) => r.btn && r.btn.rel === 'sponsored noopener' && r.btn.target === '_blank' && /^https:\/\//.test(r.btn.href) && r.btn.note && r.sticky, { full: sz === 'phone' });
   await visit(sz, 'categories', 'categories.html');
+}
+// The search page contains every live product (unlike a curated home section).
+// Eager-load each lazy image and let decode finish, with a bounded timeout.
+const imageProbe = `async (img) => {
+  if (!img) return null;
+  img.loading = 'eager';
+  try { await Promise.race([img.decode(), new Promise((_, reject) => setTimeout(() => reject(new Error('decode timeout')), 8000))]); }
+  catch { return null; }
+  const u = new URL(img.currentSrc || img.src), r = img.getBoundingClientRect(), cs = getComputedStyle(img);
+  if (u.origin !== location.origin || !/\\/assets\\/[a-z0-9_-]+\\.(png|jpg|jpeg|webp)$/.test(u.pathname)
+      || !img.alt.trim() || img.naturalWidth < 1 || img.naturalHeight < 1 || r.width < 1 || r.height < 1
+      || cs.display === 'none' || cs.visibility === 'hidden') return null;
+  return u.href;
+}`;
+if (PHOTO_COUNT !== null) for (const sz of ['phone', 'desktop']) {
+  await size(sz);
+  await visit(sz, 'all-product-photos', 'search.html', () => true, { full: true });
+  const cards = await evalJs(`(async () => {
+    const probe = ${imageProbe};
+    return Promise.all([...document.querySelectorAll('[data-search-grid] .card')].map(async c => ({
+      id: c.dataset.id, href: c.querySelector('.card-link')?.getAttribute('href'),
+      image: await probe(c.querySelector('.card-media img'))
+    })));
+  })()`);
+  const countOk = validPhotoCardInventory(cards, PHOTO_COUNT);
+  results.push({ size: sz, page: 'all-card-main-images', ok: countOk && cards.every(c => !!c.image), count: cards?.length ?? 0, missing: (cards ?? []).filter(c => !c.image).map(c => c.id) });
+  if (!countOk) continue;
+  for (const c of cards) {
+    await visit(sz, 'product-photo-' + c.id, c.href, r => !!r.btn && r.btn.note, { full: sz === 'phone' });
+    const detail = await evalJs(`(${imageProbe})(document.querySelector('.product-media img'))`);
+    results.push({ size: sz, page: 'main-image-' + c.id, ok: !!detail && detail === c.image });
+    const shot = await send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(outDir, sz + '-product-photo-' + c.id + '.png'), Buffer.from(shot.result.data, 'base64'));
+  }
+  // Capture the fully decoded product listing after all detail checks.
+  await send('Page.navigate', { url: new URL('search.html', base).href }); await sleep(900);
+  await evalJs(`Promise.all([...document.querySelectorAll('[data-search-grid] .card-media img')].map(${imageProbe}))`);
+  const m = (await send('Page.getLayoutMetrics')).result.cssContentSize;
+  const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x:0, y:0, width:m.width, height:Math.min(m.height,6000), scale:1 } });
+  writeFileSync(join(outDir, sz + '-all-product-photos.png'), Buffer.from(shot.result.data, 'base64'));
 }
 // Flows on the phone.
 await size('phone');
