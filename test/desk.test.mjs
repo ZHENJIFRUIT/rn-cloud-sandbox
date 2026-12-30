@@ -133,3 +133,22 @@ test('scan-public: built demo site is clean; a stray e-mail, foreign host, key o
     assert.equal(scan('--deny', join(d, 'deny.txt')).code, 1, bad);
   }
 });
+
+
+test('RN-SELECT-SAFETY-001: desk refuses reactivation, verification and home promotion of a held SKU', () => {
+  const {d, ids} = setup();
+  const catalog = cat(d);
+  catalog.products[0].id = 'RS-0101';
+  writeFileSync(join(d,'catalog.json'),JSON.stringify(catalog));
+  const layout = lay(d);
+  layout.recommend = ['RS-0101'];
+  writeFileSync(join(d,'layout.json'),JSON.stringify(layout));
+  for (const args of [['on','RS-0101'],['verify','RS-0101','--by','OWNER'],['home','recommend','add','RS-0101']]) {
+    const result = desk(d,...args);
+    assert.notEqual(result.code,0,args.join(' '));
+    assert.match(result.out,/SAFETY_HOLD/);
+  }
+  assert.equal(desk(d,'off','RS-0101').code,0);
+  assert.equal(cat(d).products[0].status,'retired');
+  assert.ok(!lay(d).recommend.includes('RS-0101'));
+});
