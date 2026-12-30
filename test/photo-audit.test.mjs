@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { demoCatalog, DEMO_POLICY, DEMO_NOW } from '../select/fixtures/make-demo.mjs';
 import { png } from '../select/lib/png.mjs';
 import { photoAudit } from '../select/scripts/photo-audit.mjs';
+import { validPhotoCardInventory } from '../select/scripts/photo-browser.mjs';
 const sha = b => createHash('sha256').update(b).digest('hex');
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rn-photo-test-'));
@@ -48,4 +49,14 @@ test('AI-marked product is forbidden by release validation', t => {
 });
 test('duplicate record fails closed', t => {
   const f = fixture(t); f.e.records.push(f.e.records[0]); assert.equal(f.run().ok,false);
+});
+
+test('strict photo browser inventory accepts legal SKU routes and still visits details when images are missing', () => {
+  const cards = [{ id:'RS-0001', href:'p/RS-0001.html', image:null }, { id:'RS-0105', href:'p/RS-0105.html', image:'local' }];
+  assert.equal(validPhotoCardInventory(cards, 2), true);
+  assert.equal(validPhotoCardInventory(cards, 3), false);
+  assert.equal(validPhotoCardInventory([cards[0], cards[0]], 2), false);
+  assert.equal(validPhotoCardInventory([{ ...cards[0], href:'../p/RS-0001.html' }, cards[1]], 2), false);
+  assert.equal(validPhotoCardInventory([{ id:'RS-xxxx', href:'p/RS-xxxx.html' }, cards[1]], 2), false);
+  assert.equal(validPhotoCardInventory(null,2), false);
 });
