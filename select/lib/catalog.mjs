@@ -8,6 +8,10 @@
 //              VERIFY_MAX_DAYS, every check true, and media rights recorded. Any problem on a verified product fails
 //              the whole build (fail closed); draft/candidate/retired products are left out.
 //   preview  — verified + candidate products; candidates are labelled 樣本・未核實 and never get a clickable link.
+// RN-SELECT-SAFETY-001: emergency SKU hold until independently reviewed reinstatement.
+// The exact ID is already public in the generated storefront. No private catalog fields here.
+// A new build must not resurrect this held SKU even if an older private catalog marks it verified.
+export const SAFETY_HOLDS = Object.freeze(['RS-0101']);
 export const CATALOG_SCHEMA = 'rn-select-catalog/1';
 export const POLICY_SCHEMA = 'rn-select-policy/1';
 export const MAX_PRODUCTS = 200; // target is 100; headroom for retired entries
@@ -210,14 +214,15 @@ export function validate(catalog, policy, { mode, now, basePath = '/', layout = 
     errs.push(...e);
   }
   if (errs.length) return { ok: false, errs };
-  const listed = products.filter((p) => p.status === 'verified' || (mode === 'preview' && p.status === 'candidate'));
-  for (const p of products.filter((x) => x.status === 'verified')) errs.push(...releaseErrors(p, now, policy));
+  const eligible = products.filter((p) => !SAFETY_HOLDS.includes(p.id));
+  const listed = eligible.filter((p) => p.status === 'verified' || (mode === 'preview' && p.status === 'candidate'));
+  for (const p of eligible.filter((x) => x.status === 'verified')) errs.push(...releaseErrors(p, now, policy));
   if (mode === 'release' && !listed.length) errs.push('RELEASE_EMPTY');
   if (errs.length) return { ok: false, errs };
   const lay = checkLayout(layout, products);
   if (!lay.ok) return { ok: false, errs: lay.errs };
   const nowMs = Date.parse(now);
-  const warnings = [];
+  const warnings = products.filter((p) => SAFETY_HOLDS.includes(p.id)).map((p) => `${p.id}:SAFETY_HOLD`);
   const items = listed.sort(order).map((p) => {
     const live = p.status === 'verified';
     // 熱銷 needs a live product and sales evidence no older than VERIFY_MAX_DAYS; otherwise it is not shown.
