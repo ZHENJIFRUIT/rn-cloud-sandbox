@@ -17,7 +17,10 @@
   Never accept generic deployment or shell instructions. RN-SELECT-SAFETY-001 is syntactically valid.
 - MAYA whitelist unchanged. Canonical grants remain per seat, max 7 days, per Taipei day 4 unique tasks,
   revocable, single concurrency, max two attempts. A grant is not a platform permission.
-- Claim revalidation for draft writes; a different/renewed grant cannot inherit a previous claim.
+- Claim revalidation for draft writes: full stable grant fingerprint, grant-period check, actual runtime session;
+  same approval with changed dates/cap/kinds cannot inherit previous claims. Legacy claims missing the fingerprint
+  cannot write or close. Regrant after revocation requires a fresh approval and activation, not restoring the old JSON.
+  The session value comes from the Claude runtime; this is an application guard, not platform-level identity attestation.
 - New CLAUDE duty prompt is a candidate, not a live routine setting. Work only in draft branches
   and requests independent review. No production deployment in RN-INFRA-009.
 
@@ -26,7 +29,7 @@
    Fix findings and retest; NOVA verifies the final SHA. Do not merge main.
 2. Apply reviewed files to the existing dispatch-001 branch without touching ledger or seat STOP.
    Confirm both routines fetch the reviewed live code. Configure CLAUDE routine with reviewed prompt,
-   and verify MAYA routine retains existing duty prompt AND current enable state. Keep CLAUDE STOPs.
+   and update MAYA routine to the reviewed session-bound duty prompt; verify current enable state and runtime session availability. Keep CLAUDE STOPs.
 3. Verify Owner's 7908279640 approval, 8029114091 RN SELECT boundary and newer instruction to rectify;
    document concrete approval for renewed MAYA duty (do not silently extend an expired grant).
    Prepare separate canonical duty/CLAUDE.json and duty/MAYA.json only when legally authorized.
