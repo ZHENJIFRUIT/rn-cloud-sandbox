@@ -8,6 +8,7 @@
 //     "activates": "<ISO>", "expires": "<ISO>", "kinds": [...], "dailyTasks": 4, "revoked": false }
 // Fail closed: any unknown key, missing field, bad time, too-long span, kind outside the seat whitelist or cap
 // above the seat maximum makes the grant invalid, and an invalid grant never falls back to the window.
+import { createHash } from 'node:crypto';
 import { baseChecks, liveLines, taipeiDay } from './protocol.mjs';
 
 export const DUTY_MAX_DAYS = 7;
@@ -49,6 +50,26 @@ export function dutyState(g, seat, now) {
   if (t < a) return { open: false, code: 3, reason: 'DUTY_NOT_ACTIVE' };
   if (t >= e - DUTY_WRITE_MARGIN_MIN * 60_000) return { open: false, code: 3, reason: 'DUTY_EXPIRED' };
   return { open: true };
+}
+
+// The entire validated grant is bound to the claim, not just its approval comment.
+// Fixed key order makes object serialization stable; any authorization field change invalidates it.
+export function grantFingerprint(g) {
+  return createHash('sha256').update(JSON.stringify(GRANT_KEYS.map((k) => [k, g[k]]))).digest('hex');
+}
+export function validSession(session) {
+  return typeof session === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(session) && !/^(unknown|null|undefined)$/i.test(session);
+}
+function claimBinding(claim, grant, session, now) {
+  const at = Date.parse(claim.at), t = Date.parse(now);
+  if (claim.grant !== grant.approval || claim.grantFingerprint !== grantFingerprint(grant)
+      || !grant.kinds.includes(claim.kind) || !Number.isFinite(at) || at < Date.parse(grant.activates)
+      || at >= Date.parse(grant.expires) || !Number.isFinite(t) || at > t) {
+    return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
+  }
+  if (!validSession(session) || !validSession(claim.session) || claim.session !== session)
+    return { ok: false, code: 3, reason: 'CLAIM_SESSION_MISMATCH' };
+  return { ok: true };
 }
 
 const dutyEntries = (ledger, seat) => (ledger.entries ?? []).filter((e) => e.seat === seat && e.mode === 'duty');
@@ -108,7 +129,8 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
   const s = dutyState(grant, seat, now);
   if (!s.open) return s;
   const entries = ledger.entries ?? [];
-  const base = { at: now, seat, mode: 'duty', grant: `${grant.approval}`, session, note };
+  if (!validSession(session)) return { ok: false, code: 3, reason: 'SESSION_REQUIRED' };
+  const base = { at: now, seat, mode: 'duty', grant: grant.approval, grantFingerprint: grantFingerprint(grant), session, note };
   const add = (e) => ({ ok: true, code: 0, ledger: { entries: [...entries, { ...base, ...e }] } });
   if (result === 'claimed') {
     const d = decideDuty(ledger, comment, inbox, { now, seat }, grant);
@@ -119,7 +141,8 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
     const mine = dutyEntries(ledger, seat);
     const claim = mine.find((e) => e.result === 'claimed' && e.commentId === comment?.id);
     if (!claim) return { ok: false, code: 2, reason: 'NO_CLAIM' };
-    if (claim.grant !== grant.approval || !grant.kinds.includes(claim.kind)) return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
+    const binding = claimBinding(claim, grant, session, now);
+    if (!binding.ok) return binding;
     if (closedIds(mine).has(claim.commentId)) return { ok: false, code: 6, reason: 'DUPLICATE' };
     if (result === 'done' && Date.parse(now) - Date.parse(claim.at) > TASK_MAX_MIN * 60_000) return { ok: false, code: 5, reason: 'TASK_TIME_LIMIT' };
     return add({ result, commentId: claim.commentId, eventId: claim.eventId, taskId: claim.taskId, kind: claim.kind });
@@ -144,13 +167,14 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
 
 // Revalidate a live claim before a worker makes a draft-side effect. A renewed grant cannot
 // silently inherit an earlier claim. The CLI reads the ledger and STOP from GitHub first.
-export function authorizeClaim(ledger, commentId, seat, now, grant) {
+export function authorizeClaim(ledger, commentId, seat, now, grant, session) {
   const s = dutyState(grant, seat, now);
   if (!s.open) return s;
   const mine = dutyEntries(ledger, seat);
   const c = mine.find((e) => e.result === 'claimed' && e.commentId === commentId);
   if (!c) return { ok: false, code: 3, reason: 'NO_CLAIM' };
-  if (c.grant !== grant.approval || !grant.kinds.includes(c.kind)) return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
+  const binding = claimBinding(c, grant, session, now);
+  if (!binding.ok) return binding;
   if (closedIds(mine).has(commentId)) return { ok: false, code: 3, reason: 'CLAIM_CLOSED' };
   const age = Date.parse(now) - Date.parse(c.at);
   if (!Number.isFinite(age) || age < 0 || age >= (TASK_MAX_MIN - DUTY_WRITE_MARGIN_MIN) * 60_000) {
