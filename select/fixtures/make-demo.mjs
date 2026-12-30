@@ -21,7 +21,7 @@ export function demoCatalog(now = DEMO_NOW) {
   const products = [];
   for (let i = 1; i <= 103; i++) {
     const [cat, catName] = CATS[(i - 1) % CATS.length];
-    const id = `RS-${String(i).padStart(4, '0')}`;
+    const id = `RS-${String(i === 101 ? 104 : i).padStart(4, '0')}`; // synthetic candidate avoids live emergency-hold ID
     const status = i <= 100 ? 'verified' : ['candidate', 'draft', 'retired'][i - 101];
     const p = {
       id, status, name: `TEST ${catName}${NOUNS[i % NOUNS.length]} ${String(i).padStart(3, '0')}`, category: cat,
