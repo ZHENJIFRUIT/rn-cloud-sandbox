@@ -7,6 +7,8 @@
 //          R: claimed|done|rejected|blocked (window and duty), failed|quota (duty only)
 //          --push: atomic — fetch the ledger branch, decide on the fetched ledger, commit, plain push; a rejected
 //          (non-fast-forward) push means someone else wrote first, so it fetches and decides again (max 4 tries).
+//   work-check --seat SEAT --comment-id N               → validates this runtime's current duty claim
+//   duty records and work-check use CLAUDE_CODE_REMOTE_SESSION_ID; --session cannot override it.
 //   quota  --seat SEAT                                   → exit 0 if the free REST quota is above the floor, else 4
 //   lint-public  --file F                                → exit 0 if F is safe for the public board, else 7
 //   check-outputs --dir D --event E                      → exit 0 if D/drafts/E/* is within the output limits, else 7
@@ -23,7 +25,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { MAX_AGE_MIN, windowState, gatedDecide, gatedRecord } from './protocol.mjs';
-import { dutyState, decideDuty, recordDuty, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
+import { dutyState, decideDuty, recordDuty, authorizeClaim, grantFingerprint, validSession, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
 
 export const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 export const CANON = 'rn-pilot/intake-001';
@@ -81,6 +83,16 @@ export function authState({ seat, now, stop, grantRead, win }) {
   return w.open ? { ok: true, mode: 'window' } : { ok: false, code: 3, reason: w.reason };
 }
 
+// Refuse a duty write if its authorization changed between mutation and the final gate.
+export function validateMutation(r, gate) {
+  if (!gate.ok) return gate;
+  const entry = r.ledger?.entries?.at(-1);
+  if (entry?.mode === 'duty' && (gate.mode !== 'duty'
+      || !gate.grant || entry.grantFingerprint !== grantFingerprint(gate.grant)))
+    return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
+  return gate;
+}
+
 // Compare-and-swap on the ledger branch: the push is a plain (non-force) push, so it only lands if nobody else
 // pushed since our fetch. git(args) runs git in the clone; mutate(ledger) → {ok, ledger} | refusal.
 export function atomicWrite({ git, mutate, gate, ledgerPath, message, tries = 4 }) {
@@ -90,14 +102,14 @@ export function atomicWrite({ git, mutate, gate, ledgerPath, message, tries = 4 
     const ledger = existsSync(ledgerPath) ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : { entries: [] };
     const r = mutate(ledger);
     if (!r.ok) return r;
-    const g = gate();
+    const g = validateMutation(r, gate());
     if (!g.ok) return g;
     writeFileSync(ledgerPath, `${JSON.stringify(r.ledger, null, 2)}\n`);
     git(['add', ledgerPath]);
     git(['commit', '-q', '-m', message]);
     // The push is the write that matters: re-check STOP and authorisation immediately before it. A refused gate
     // leaves only an unpublished local commit, which the next fetch-and-checkout discards.
-    const last = gate();
+    const last = validateMutation(r, gate());
     if (!last.ok) return last;
     try { git(['push', '-q', 'origin', `HEAD:${LEDGER_BRANCH}`]); } catch { continue; }
     return { ok: true, code: 0, reason: 'RECORDED', sha: git(['rev-parse', 'HEAD']).trim(), attempt: i, entries: r.ledger.entries.length };
@@ -127,9 +139,10 @@ function main(argv) {
     const r = checkOutputs(files, ev); out({ ...r, code: r.ok ? 0 : 7 });
   }
   const seat = arg('--seat');
+  const runtimeSession = process.env.CLAUDE_CODE_REMOTE_SESSION_ID;
   // Always the real clock: no time override exists, so an expired window or grant cannot be reopened.
   const clock = () => new Date().toISOString();
-  if (!['find', 'check', 'record', 'stop', 'quota'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
+  if (!['find', 'check', 'record', 'stop', 'quota', 'work-check'].includes(cmd) || !/^[A-Z]+$/.test(seat ?? '')) out({ ok: false, code: 2, reason: 'USAGE' });
   // The window is re-read on every use: an atomic write re-checks out the ledger branch between reads.
   const gateState = () => {
     const stop = stopState({ remote: remoteStop, seat });
@@ -166,6 +179,18 @@ function main(argv) {
   }
   const id = Number(arg('--comment-id'));
   if (!Number.isInteger(id) || id < 1) out({ ok: false, code: 2, reason: 'USAGE' });
+  if (cmd === 'work-check') {
+    if (auth.mode !== 'duty') out({ ok: false, code: 3, reason: 'DUTY_REQUIRED' });
+    let ledger;
+    try {
+      const current = ghJson(`repos/${REPO}/contents/dispatch/ledger.json?ref=${LEDGER_BRANCH}`);
+      ledger = JSON.parse(Buffer.from(current.content.replace(/\s+/g, ''), 'base64').toString('utf8'));
+      if (!Array.isArray(ledger.entries)) throw new Error('bad ledger');
+    } catch { out({ ok: false, code: 3, reason: 'LEDGER_UNREADABLE' }); }
+    auth = gate();
+    if (auth.mode !== 'duty') out({ ok: false, code: 3, reason: 'DUTY_REQUIRED' });
+    out(authorizeClaim(ledger, id, seat, clock(), auth.grant, runtimeSession));
+  }
   let comment; let inbox;
   try {
     comment = ghJson(`repos/${REPO}/issues/comments/${id}`);
@@ -176,13 +201,18 @@ function main(argv) {
   auth = gate(); // re-check after the network calls
   if (cmd === 'check') out({ ...decideFor(auth, ledgerNow(), comment, inbox, clock()), authMode: auth.mode });
   const result = arg('--result');
-  const opts = () => ({ stop: false, now: clock(), seat, session: arg('--session', 'unknown'), note: arg('--note', '') });
+  const opts = (mode) => ({ stop: false, now: clock(), seat, session: mode === 'duty' ? runtimeSession : arg('--session', 'unknown'), note: arg('--note', '') });
   const mutate = (ledger) => {
     const a = gateState(); // fresh STOP, grant and window for the decision itself
     if (!a.ok) return a;
-    if (a.mode === 'duty') return recordDuty(ledger, comment, inbox, result, opts(), a.grant);
+    if (a.mode === 'duty') {
+      // A caller cannot substitute another session using --session; require the actual runtime value.
+      if (!validSession(runtimeSession) || (argv.includes('--session') && arg('--session') !== runtimeSession))
+        return { ok: false, code: 3, reason: 'SESSION_REQUIRED_OR_MISMATCH' };
+      return recordDuty(ledger, comment, inbox, result, opts('duty'), a.grant);
+    }
     if (['failed', 'quota'].includes(result)) return { ok: false, code: 2, reason: 'USAGE' };
-    return gatedRecord(ledger, comment, inbox, result, opts(), loadWindow());
+    return gatedRecord(ledger, comment, inbox, result, opts('window'), loadWindow());
   };
   if (argv.includes('--push')) {
     const git = (args) => sh('git', args, { cwd: ROOT });
@@ -190,7 +220,8 @@ function main(argv) {
   }
   const r = mutate(ledgerNow());
   if (!r.ok) out(r);
-  gate(); // last check immediately before the write
+  const last = validateMutation(r, gate()); // last check immediately before the write
+  if (!last.ok) out(last);
   writeFileSync(LEDGER, `${JSON.stringify(r.ledger, null, 2)}\n`);
   out({ ok: true, code: 0, reason: 'RECORDED', entries: r.ledger.entries.length });
 }

@@ -254,7 +254,7 @@ function remoteWithLedger() {
 test('atomic ledger: a stale clone cannot overwrite a newer ledger (push is compare-and-swap)', () => {
   const { root, bare } = remoteWithLedger();
   const clones = ['a', 'b'].map((x) => { const d = join(root, x); git(root, 'clone', '-q', '-b', LEDGER_BRANCH, bare, d); git(d, 'config', 'user.email', 't@example.invalid'); git(d, 'config', 'user.name', x); return d; });
-  const write = (d, c) => atomicWrite({ git: (a) => git(d, ...a), ledgerPath: join(d, 'dispatch', 'ledger.json'), gate: () => ({ ok: true }), message: 'm',
+  const write = (d, c) => atomicWrite({ git: (a) => git(d, ...a), ledgerPath: join(d, 'dispatch', 'ledger.json'), gate: () => ({ ok: true, mode: 'duty', grant: GRANT }), message: 'm',
     mutate: (l) => recordDuty(l, c, INBOX, 'claimed', opts(), GRANT) });
   const c1 = cmt(D('D-20260301-070', 'RN-T-070')); const c2 = cmt(D('D-20260301-071', 'RN-T-071'));
   assert.equal(write(clones[0], c1).ok, true);
@@ -282,7 +282,7 @@ import { recordDuty } from ${JSON.stringify(dutyUrl)}; import { atomicWrite } fr
 const [d, id, ev] = process.argv.slice(2);
 const git = (a) => execFileSync('git', a, { cwd: d, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const G = ${JSON.stringify(GRANT)}; const c = { id: Number(id), user: { login: 'ZHENJIFRUIT' }, body: '【NOVA｜DISPATCH｜t】\\nRN-DISPATCH | ' + ev + ' | MAYA | product-research | RN-T-' + id, created_at: '${at(60)}', updated_at: '${at(60)}' };
-const r = atomicWrite({ git, ledgerPath: join(d, 'dispatch', 'ledger.json'), gate: () => ({ ok: true }), message: 'm ' + id, tries: 8,
+const r = atomicWrite({ git, ledgerPath: join(d, 'dispatch', 'ledger.json'), gate: () => ({ ok: true, mode: 'duty', grant: G }), message: 'm ' + id, tries: 8,
   mutate: (l) => recordDuty(l, c, { number: 11, title: '[RN-INBOX] MAYA' }, 'claimed', { now: '${at(61)}', seat: 'MAYA', session: 's' + id }, G) });
 process.stdout.write(JSON.stringify(r));`);
   const dirs = Array.from({ length: 6 }, (_, i) => { const d = join(root, `w${i}`); git(root, 'clone', '-q', '-b', LEDGER_BRANCH, bare, d); git(d, 'config', 'user.email', 't@example.invalid'); git(d, 'config', 'user.name', `w${i}`); return d; });
