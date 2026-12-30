@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { validPhotoCardInventory } from './photo-browser.mjs';
 
 const argv = process.argv.slice(2);
 const qi = argv.indexOf('--q');
@@ -138,8 +139,7 @@ if (PHOTO_COUNT !== null) for (const sz of ['phone', 'desktop']) {
       image: await probe(c.querySelector('.card-media img'))
     })));
   })()`);
-  const ids = new Set((cards ?? []).map(c => c.id));
-  const countOk = cards?.length === PHOTO_COUNT && ids.size === PHOTO_COUNT && cards.every(c => /^RS-\\d{4}$/.test(c.id) && c.href === 'p/' + c.id + '.html');
+  const countOk = validPhotoCardInventory(cards, PHOTO_COUNT);
   results.push({ size: sz, page: 'all-card-main-images', ok: countOk && cards.every(c => !!c.image), count: cards?.length ?? 0, missing: (cards ?? []).filter(c => !c.image).map(c => c.id) });
   if (!countOk) continue;
   for (const c of cards) {
