@@ -93,3 +93,9 @@ test('avoidOverlap: people first — a crowd around one status box leaves the st
   assert.equal(out[0].x, 150); assert.equal(out[0].y, 400);
   assert.ok(worstOverlap([fixed, ...crowd].map((b, i) => ({ ...b, x: out[i].x, y: out[i].y }))) <= MAX_OVERLAP);
 });
+
+test('CODEX round 1: label size on the screen uses camera-space depth, not the straight distance to the camera', () => {
+  const src = readFileSync(new URL('../office/3d/lib/scene.mjs', import.meta.url), 'utf8');
+  assert.match(src, /const d = -lv\.clone\(\)\.applyMatrix4\(camera\.matrixWorldInverse\)\.z;/);
+  assert.doesNotMatch(src, /const d = lv\.distanceTo\(lcam\)/);
+});

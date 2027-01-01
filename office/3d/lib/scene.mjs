@@ -387,7 +387,8 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       }
       u.applied = s.position.clone();
       lv.setFromMatrixPosition(s.matrixWorld);
-      const d = lv.distanceTo(lcam), wp = lv.clone().project(camera);
+      const wp = lv.clone().project(camera);
+      const d = -lv.clone().applyMatrix4(camera.matrixWorldInverse).z; // camera-space depth, as the sprite projection uses (not the straight distance)
       items.push({ s, id: u.text, pri: u.pri === 2 ? PRI.room : PRI.other, behind: wp.z > 1,
         x: (wp.x * 0.5 + 0.5) * w, y: (-wp.y * 0.5 + 0.5) * h, w: (s.scale.x * ppu) / d, h: (s.scale.y * ppu) / d });
     }
