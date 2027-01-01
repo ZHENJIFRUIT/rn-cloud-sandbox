@@ -176,6 +176,7 @@ test('review-fix loop: routine caps CODEX fix rounds at DEV_REVIEW_FIX_ROUNDS, t
   assert.ok(r.includes(`findings and ROUND = ${DEV_REVIEW_FIX_ROUNDS}`));
   assert.ok(r.includes(`"${CODEX_BOT}"`));
   assert.ok(r.includes('fast-forward only'));
+  assert.equal((r.match(/gh api --paginate "repos\/ZHENJIFRUIT\/rn-cloud-sandbox\/(issues|pulls)\/<n>\/comments\?per_page=100"/g) ?? []).length, 2); // all pages (CODEX P2)
   assert.ok(!/--force|push -f\b/.test(r));
   assert.ok(r.includes('at most 20 new tasks per Taipei day'));
 });
