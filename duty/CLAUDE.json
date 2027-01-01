@@ -1,0 +1,15 @@
+{
+  "seat": "CLAUDE",
+  "approvedBy": "NOVA",
+  "approval": "8277137436",
+  "activates": "2027-01-01T11:19:41Z",
+  "expires": null,
+  "kinds": [
+    "ack-smoke",
+    "dev-task"
+  ],
+  "dailyTasks": 4,
+  "revoked": false,
+  "mode": "standing",
+  "generation": "49354d0db5d772b704a2774f64cd2983"
+}
