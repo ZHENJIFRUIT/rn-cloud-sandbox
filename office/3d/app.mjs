@@ -44,7 +44,7 @@ window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(),
 
 // Area buttons.
 $('views').innerHTML = Object.entries(VIEWS).map(([id, v]) => `<button type="button" data-v="${id}">${esc(v.label)}</button>`).join('');
-$('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) { office.focus(b.dataset.v); $('sheet').hidden = true; } });
+$('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) { office.focus(b.dataset.v); $('sheet').hidden = true; openSeat = null; } });
 
 // Status boxes follow the figures.
 const labels = {};
@@ -78,7 +78,9 @@ function placeLabels() {
 }
 requestAnimationFrame(placeLabels);
 
+let openSeat = null;
 function showSheet(seat) {
+  openSeat = seat;
   const s = model?.seats.find((x) => x.seat === seat);
   if (!s) return;
   const hand = model.handoffs.filter((h) => h.to === seat).slice(0, 3);
@@ -96,7 +98,7 @@ function showSheet(seat) {
     ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看證據（GitHub）</a></p>` : '<p class="muted">沒有可連結的證據</p>'}
     ${hand.length ? `<h3>NOVA 交接紀錄</h3><ul>${hand.map((h) => `<li>${esc(h.taskId ?? h.eventId)}${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">派工</a>` : ''}</li>`).join('')}</ul>` : ''}`;
   $('sheet').hidden = false;
-  $('sheet').querySelector('.close').addEventListener('click', () => { $('sheet').hidden = true; });
+  $('sheet').querySelector('.close').addEventListener('click', () => { $('sheet').hidden = true; openSeat = null; });
 }
 
 let lastSnap = null;
@@ -106,6 +108,8 @@ function apply() {
   drawLabels();
   document.body.classList.toggle('sim', model.mode === 'sim');
   $('banner').textContent = `${model.banner}${source && model.mode === 'real' ? `｜${source}` : ''}｜${model.globalStop}`;
+  // An open detail sheet is re-rendered from the new model so it never shows an older STOP or authorisation.
+  if (openSeat && !$('sheet').hidden) showSheet(openSeat);
 }
 async function refresh() {
   if (SIM) source = '模擬'; else lastSnap = await loadSnapshot();

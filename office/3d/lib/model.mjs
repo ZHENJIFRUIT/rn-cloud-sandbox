@@ -88,7 +88,8 @@ export function fromSnapshot(snap, nowIso) {
     }))
     .sort((a, b) => (ms(b.at) || 0) - (ms(a.at) || 0));
   const gs = snap.owner?.globalStop;
-  const globalStop = !gs?.known ? '未知' : (gs.files?.length ? `全域 STOP（${gs.files.length} 個檔案）` : '無全域 STOP');
+  // An observed global STOP is certain even if another source failed; 未知 only when none was seen and a source failed.
+  const globalStop = gs?.files?.length ? `全域 STOP（${gs.files.length} 個檔案）` : (!gs?.known ? '全域 STOP 未知' : '無全域 STOP');
   const banner = `真實資料｜快照時間 ${taipei(snap.generatedAt)}${stale ? '｜已過期' : ''}${snap.complete === false ? '｜部分來源讀取失敗' : ''}`;
   return { mode: 'real', banner, stale, seats, handoffs, globalStop, generatedAt: snap.generatedAt };
 }

@@ -132,3 +132,13 @@ test('snapshot tasks carry the dispatch comment time for real dispatches only', 
   }
   assert.ok(s.tasks.some((t) => t.dispatchAt));
 });
+
+test('observed global STOP wins over an unreadable source in the banner', () => {
+  const s = snap();
+  s.owner.globalStop = { known: false, files: [{ branch: 'rn-pilot/intake-001', path: 'intake/STOP', scope: 'global' }] };
+  assert.match(fromSnapshot(s, TEST_NOW).globalStop, /^全域 STOP（1/);
+  s.owner.globalStop = { known: false, files: [] };
+  assert.equal(fromSnapshot(s, TEST_NOW).globalStop, '全域 STOP 未知');
+  s.owner.globalStop = { known: true, files: [] };
+  assert.equal(fromSnapshot(s, TEST_NOW).globalStop, '無全域 STOP');
+});
