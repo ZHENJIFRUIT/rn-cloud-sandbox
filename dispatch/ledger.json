@@ -502,6 +502,24 @@
       "eventId": "D-20270101-008",
       "taskId": "RN-OFFICE-003",
       "kind": "dev-task"
+    },
+    {
+      "at": "2027-01-01T13:10:18.448Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "8273459174",
+      "grantFingerprint": "22a9ebae1f8b27f5cc298a789ec91ad24598b71ec36b96fc6a187b963f4a6f94",
+      "session": "cse_015a1nFmfMB9rKf82Hrz2UMz",
+      "note": "",
+      "result": "claimed",
+      "commentId": 8281712246,
+      "eventId": "D-20270101-011",
+      "taskId": "RN101-ART-005",
+      "kind": "3d-scene",
+      "retry": false,
+      "operation": "produce-original-3d-scene",
+      "subject": "RN101 ground floor lobby",
+      "refComment": "8277043787"
     }
   ]
 }
