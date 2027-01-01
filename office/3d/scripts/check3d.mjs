@@ -48,7 +48,7 @@ sock.addEventListener('message', (m) => {
 });
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
-async function ready() { for (let i = 0; i < 40; i++) { if (await evalJs(`!!window.__rn101?.model?.() && document.getElementById('banner').textContent !== '載入中…'`)) { await sleep(1500); return; } await sleep(500); } }
+async function ready() { for (let i = 0; i < 40; i++) { if (await evalJs(`!!window.__rn101?.model?.() && document.getElementById('banner').textContent !== '載入中…'`)) { await sleep(300); return; } await sleep(500); } }
 async function shot(name) { const s = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(outDir, `${name}.png`), Buffer.from(s.result.data, 'base64')); }
 await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable'); await send('Network.enable');
 await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Taipei' });
@@ -84,6 +84,27 @@ function labelCheck(name, p, view, expectTitle) {
 }
 const TITLES = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F 董事長辦公室' };
 
+// RN-OFFICE-007: no fixed wait for models. After a floor change, poll __rn101.stats() until that floor's model is attached
+// ("loaded") or the loader recorded its file as failed ("failed"); give up after 15 s ("timeout", naming the file).
+// Each outcome is reported separately. The page is loaded once per device (the snapshot/GitHub reads happen on that load only;
+// the ?sim=1 pass afterwards makes no GitHub request).
+const ASSET_OF = { ext: 'facade-sign-staff.glb', '1F': 'lobby.glb', '2F': 'staff-floor.glb', '3F': 'chairman-office.glb' };
+const ASSET_TIMEOUT_MS = 15_000;
+const assetOutcomes = [];
+async function waitFloor(device, v) {
+  const file = ASSET_OF[v], t0 = Date.now();
+  let state = 'timeout';
+  while (Date.now() - t0 < ASSET_TIMEOUT_MS) {
+    const s = await evalJs(`(() => { const s = __rn101.stats(); return { view: s.view, phase: s.phase, attached: s.floorAsset['${v}'] === true, failed: s.assets.failed.some((f) => f.file === '${file}') }; })()`);
+    if (s?.failed) { state = 'failed'; break; }
+    if (s?.attached && s.view === v && s.phase === 'idle') { state = 'loaded'; break; }
+    await sleep(250);
+  }
+  const r = { check: `${device} ${v} asset ${state === 'loaded' ? '已掛上' : state === 'failed' ? '載入失敗' : '逾時'}`, file, state, waitedMs: Date.now() - t0, ok: state === 'loaded' };
+  assetOutcomes.push(r);
+  return r;
+}
+
 const devices = [
   { name: 'iphone', width: 390, height: 844, dsf: 3, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
   { name: 'desktop', width: 1280, height: 800, dsf: 2, mobile: false, ua: null },
@@ -95,17 +116,18 @@ for (const d of devices) {
   if (d.ua) await send('Emulation.setUserAgentOverride', { userAgent: d.ua });
   await send('Page.navigate', { url: base });
   await ready();
+  results.push(await waitFloor(d.name, 'ext'));
   const ext = await evalJs(probe);
   await shot(`${d.name}-exterior`);
   results.push({ check: `${d.name} exterior shows no floor title`, ok: (await evalJs(`document.getElementById('floortitle').hidden`)) === true });
   results.push({ check: `${d.name} exterior default`, view: await evalJs('__rn101.stats().view'), tier: await evalJs('__rn101.stats().tier'), ok: (await evalJs('__rn101.stats().view')) === 'ext' && ext.minButton >= 44 });
-  await evalJs(`__rn101.focus('2F')`); await sleep(1200);
+  await evalJs(`__rn101.focus('2F')`); results.push(await waitFloor(d.name, '2F'));
   const r = await evalJs(probe);
   await shot(`${d.name}-2F`);
   const fp2 = await evalJs('__rn101.footprint()');
   if (d.mobile) results.push({ check: `${d.name} 2F fills the portrait screen`, ...fp2, ok: !!fp2 && fp2.rotated && fp2.wShare >= 0.6 && fp2.hShare >= 0.5 && fp2.inside });
   else results.push({ check: `${d.name} 2F landscape camera unchanged`, ...fp2, ok: !!fp2 && !fp2.rotated });
-  const real = /^(真實資料|無資料)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
+  const real = /^(真實資料|無資料|GitHub 公開讀取已達每小時上限)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
   // The data source shown on screen must be the live read of the public repo (the snapshot file is absent by design).
   const sourceShown = r.banner.includes('瀏覽器即時讀取公開 GitHub');
   results.push({ check: `${d.name} real`, ...r, ok: r.webgl && r.figures === 6 && r.labels === 6 && r.labelsShown >= 5 && real && !r.overflow && r.minButton >= 44 });
@@ -119,7 +141,7 @@ for (const d of devices) {
   results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
   for (const v of ['3F', '1F']) {
     await evalJs(`document.querySelector('#views button[data-v="${v}"]').click()`);
-    await sleep(1200); await shot(`${d.name}-${v}`);
+    results.push(await waitFloor(d.name, v)); await shot(`${d.name}-${v}`);
     const fp = await evalJs('__rn101.footprint()');
     // RN-OFFICE-005: on the phone the current floor's box must take ≥ 60 % of the screen width and ≥ 50 % of its height, uncropped.
     if (d.mobile) results.push({ check: `${d.name} ${v} fills the portrait screen`, ...fp, ok: !!fp && fp.rotated && fp.wShare >= 0.6 && fp.hShare >= 0.5 && fp.inside });
@@ -130,12 +152,14 @@ for (const d of devices) {
   }
   await send('Page.navigate', { url: `${base}?sim=1` });
   await ready();
-  await evalJs(`__rn101.focus('2F')`); await sleep(1200);
+  await evalJs(`__rn101.focus('2F')`); await sleep(600); // sim pass: the models are already loaded by now; this only lets the camera settle
   const s = await evalJs(probe);
   await shot(`${d.name}-sim`);
   results.push({ check: `${d.name} sim`, banner: s.banner, mode: s.mode, handoffsAnimated: s.handoffsAnimated, ok: s.mode === 'sim' && /^模擬模式/.test(s.banner) && s.handoffsAnimated === 2 });
 }
 results.push({ check: 'no page errors', errors, ok: errors.length === 0 });
+const count = (st) => assetOutcomes.filter((o) => o.state === st).length;
+results.push({ check: 'asset loading summary', 已載入: count('loaded'), 載入失敗: count('failed'), 逾時: count('timeout'), timedOutFiles: assetOutcomes.filter((o) => o.state === 'timeout').map((o) => o.file), ok: count('loaded') === assetOutcomes.length });
 console.log(JSON.stringify(results, null, 1));
 sock.close(); proc.kill();
 process.exit(results.every((r) => r.ok) ? 0 : 1);

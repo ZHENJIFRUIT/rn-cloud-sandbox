@@ -9,7 +9,7 @@ import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from 
 import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
 import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
 import { frameFor, LABEL_MARGIN } from './frame.mjs';
-import { avoidOverlap, PRI } from './labels.mjs';
+import { avoidOverlap, farOffscreen, PRI } from './labels.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
 function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255,0.92)', w = 512 } = {}) {
@@ -356,7 +356,12 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     const hit = lray.intersectObjects(list, false)[0];
     return hit && hit.distance < dist - 0.05 ? hit.distance : 0;
   }
+  let arrangeMs = 0;
   function arrange() {
+    const t0 = performance.now();
+    if (arrangeInner() === true) arrangeMs = performance.now() - t0; // only a real re-arrangement is timed (low tier budget: 2 ms)
+  }
+  function arrangeInner() {
     const f = floors[nav.current];
     if (!f || nav.current === 'ext' || fly) { arranged = { view: null, boxes: [], key: '' }; return; }
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -366,7 +371,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     lcam.setFromMatrixPosition(camera.matrixWorld);
     const key = `${nav.current}|${w}x${h}|${camera.matrixWorld.elements.map((x) => x.toFixed(3)).join()}|${sprites.length}|${JSON.stringify(layout)}`;
     const moved = sprites.some((s) => !s.userData.applied || !s.position.equals(s.userData.applied));
-    if (key === arranged.key && !moved) return;
+    if (key === arranged.key && !moved) return false;
     const bounds = layout.bounds ?? { x0: 0, y0: 0, x1: w, y1: h };
     const occ = occluders(f), ppu = (h / 2) / Math.tan((camera.fov * Math.PI) / 360); // px per metre at distance 1
     const items = [];
@@ -389,8 +394,10 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       lv.setFromMatrixPosition(s.matrixWorld);
       const wp = lv.clone().project(camera);
       const d = -lv.clone().applyMatrix4(camera.matrixWorldInverse).z; // camera-space depth, as the sprite projection uses (not the straight distance)
-      items.push({ s, id: u.text, pri: u.pri === 2 ? PRI.room : PRI.other, behind: wp.z > 1,
-        x: (wp.x * 0.5 + 0.5) * w, y: (-wp.y * 0.5 + 0.5) * h, w: (s.scale.x * ppu) / d, h: (s.scale.y * ppu) / d });
+      const sx = (wp.x * 0.5 + 0.5) * w, sy = (-wp.y * 0.5 + 0.5) * h;
+      // behind the camera, or the anchor is far outside the screen (RN-OFFICE-007): hidden, shown again when the anchor returns
+      items.push({ s, id: u.text, pri: u.pri === 2 ? PRI.room : PRI.other, behind: wp.z > 1 || farOffscreen({ x: sx, y: sy }, { w, h }),
+        x: sx, y: sy, w: (s.scale.x * ppu) / d, h: (s.scale.y * ppu) / d });
     }
     const fixed = layout.fixed.map((b, i) => ({ id: `#fixed${i}`, ...b, pri: PRI.status, fixed: true }));
     const placed = avoidOverlap([...fixed, ...items.filter((i) => !i.behind)], { bounds });
@@ -402,6 +409,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       it.box = { x: p.x, y: p.y, w: it.w, h: it.h };
     }
     arranged = { view: nav.current, key, boxes: items.filter((i) => i.box).map((i) => ({ text: i.id, pri: i.pri, blocked: i.s.userData.blocked, ...i.box })) };
+    return true;
   }
   // RN-OFFICE-006 check hook: every visible 3D label of the current floor on the screen, and whether a wall is between it
   // and the camera (same opaque objects of the scene the arranger uses).
@@ -449,7 +457,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
   const stats = () => {
     const vs = visibleStats(scene);
     return {
-      fps, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, sceneTriangles: vs.triangles, sceneCalls: vs.calls,
+      arrangeMs, fps, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, sceneTriangles: vs.triangles, sceneCalls: vs.calls,
       pixelRatio: renderer.getPixelRatio(), tier, tierReason: pick.reason, tierForced: pick.forced, degraded: degradeReason,
       view: nav.current, phase: nav.phase, built: nav.built, figures: Object.keys(seatsNow()).length,
       handoffsAnimated: nav.current === '2F' ? handoffs.length : 0,

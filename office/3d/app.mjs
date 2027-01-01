@@ -9,6 +9,7 @@ import { collect } from '../app/lib/github.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
 import { floorTitle } from './lib/labels.mjs';
+import { detectRateLimit, limitedModel, saveLast, loadLast, rememberLimit, clearLimit, limitedUntil } from './lib/ratelimit.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const SIM = new URLSearchParams(location.search).get('sim') === '1';
@@ -16,6 +17,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let model = null;
 let source = '';
+let limit = null; // { resetAt } while GitHub's anonymous read limit is used up (RN-OFFICE-007)
+const store = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
 
 function valid(s) {
   if (!s || s.schema !== SCHEMA || s.repo !== REPO || !Array.isArray(s.team)) return false;
@@ -23,16 +26,25 @@ function valid(s) {
 }
 
 async function loadSnapshot() {
+  limit = null;
   try {
     const res = await fetch('../app/snapshot.json', { cache: 'no-store' });
     if (res.ok) { const s = await res.json(); if (valid(s)) { source = '伺服器快照'; return s; } }
   } catch { /* fall through to a live read */ }
+  // Limited earlier and the reset time has not come: no read at all (no automatic retry while limited).
+  const until = store ? limitedUntil(store, Date.now()) : null;
+  if (until) { limit = { resetAt: until }; return null; }
   try {
     const src = await collect({ repo: REPO });
+    const rl = detectRateLimit(src);
+    if (rl.limited) { limit = { resetAt: rl.resetAt }; if (store) rememberLimit(store, rl.resetAt); return null; }
+    if (store) clearLimit(store);
     if (!collectionHealth(src).any) return null;
-    const s = project(src, new Date().toISOString());
+    const now = new Date().toISOString();
+    const s = project(src, now);
     assertPublicSafe(s, REPO);
     source = '瀏覽器即時讀取公開 GitHub';
+    if (store && src.complete !== false && collectionHealth(src).all) saveLast(store, s, now, REPO);
     return s;
   } catch { return null; }
 }
@@ -117,6 +129,8 @@ function feedLayout() {
   office.setLayout({ bounds: { x0: 0, y0: $('bar').getBoundingClientRect().bottom + 2, x1: innerWidth, y1: $('views').getBoundingClientRect().top - 2 }, fixed });
 }
 addEventListener('resize', () => showTitle(office.stats().view));
+// RN-OFFICE-007: the banner can grow or shrink after a data refresh (loading → several lines of real data); the title follows it.
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => showTitle(office.stats().view)).observe($('bar'));
 
 let openSeat = null;
 function showSheet(seat) {
@@ -143,11 +157,12 @@ function showSheet(seat) {
 
 let lastSnap = null;
 function apply() {
-  model = SIM ? simulate(new Date().toISOString()) : fromSnapshot(lastSnap, new Date().toISOString());
+  const nowIso = new Date().toISOString();
+  model = SIM ? simulate(nowIso) : limit ? limitedModel(store ? loadLast(store, REPO, valid) : null, limit.resetAt, nowIso) : fromSnapshot(lastSnap, nowIso);
   office.update(model);
   drawLabels();
   document.body.classList.toggle('sim', model.mode === 'sim');
-  $('banner').textContent = `${model.banner}${source && model.mode === 'real' ? `｜${source}` : ''}｜${model.globalStop}`;
+  $('banner').textContent = `${model.banner}${source && model.mode === 'real' && !model.limited ? `｜${source}` : ''}｜${model.globalStop}`;
   // An open detail sheet is re-rendered from the new model so it never shows an older STOP or authorisation.
   if (openSeat && !$('sheet').hidden) showSheet(openSeat);
 }
