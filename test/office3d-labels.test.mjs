@@ -99,3 +99,8 @@ test('CODEX round 1: label size on the screen uses camera-space depth, not the s
   assert.match(src, /const d = -lv\.clone\(\)\.applyMatrix4\(camera\.matrixWorldInverse\)\.z;/);
   assert.doesNotMatch(src, /const d = lv\.distanceTo\(lcam\)/);
 });
+
+test('CODEX round 2: arranged labels are not frustum-culled (their quad is moved with Sprite.center)', () => {
+  const src = readFileSync(new URL('../office/3d/lib/scene.mjs', import.meta.url), 'utf8');
+  assert.match(src, /s\.frustumCulled = false;/);
+});

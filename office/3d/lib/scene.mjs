@@ -372,7 +372,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     const items = [];
     for (const s of sprites) {
       const u = s.userData;
-      if (!u.scale0) { u.scale0 = s.scale.clone(); s.material.depthTest = false; s.renderOrder = 10; }
+      if (!u.scale0) { u.scale0 = s.scale.clone(); s.material.depthTest = false; s.renderOrder = 10; s.frustumCulled = false; } // frustumCulled: the culling sphere ignores Sprite.center, which moves the quad
       if (!u.applied || !s.position.equals(u.applied)) u.anchor = s.position.clone(); // moved by the asset code → new anchor
       s.scale.copy(u.scale0); s.position.copy(u.anchor); s.center.set(0.5, 0.5); s.updateMatrixWorld(true);
       // 1) a wall between the camera and the label → same screen spot, but on the near side of the wall
