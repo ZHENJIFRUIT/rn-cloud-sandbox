@@ -1,4 +1,5 @@
-// RN 101 3D HQ — browser glue. Read-only: GET requests only, no token, no writes, nothing cached.
+// RN 101 3D HQ — browser glue. Read-only: GET requests only, no token, no writes. Cache (RN-OFFICE-008): public GET ETags
+// (If-None-Match → 304 does not count against GitHub's limit) and the last good structured snapshot, reused for 5 minutes.
 // Data: ../app/snapshot.json (built server-side by office/collect.mjs) or, when that file is absent, a live
 // unauthenticated read of the public sandbox repo from this browser. ?sim=1 shows the labelled simulation instead.
 import { createOffice } from './lib/scene.mjs';
@@ -9,6 +10,8 @@ import { collect } from '../app/lib/github.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
 import { floorTitle } from './lib/labels.mjs';
+import { makeEtagStore } from '../app/lib/etagstore.mjs';
+import { REUSE_MS, reusable, readAgeText } from '../app/lib/reuse.mjs';
 import { detectRateLimit, limitedModel, saveLast, loadLast, rememberLimit, clearLimit, limitedUntil } from './lib/ratelimit.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
@@ -19,14 +22,18 @@ let model = null;
 let source = '';
 let limit = null; // { resetAt } while GitHub's anonymous read limit is used up (RN-OFFICE-007)
 const store = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
+const etagStore = store ? makeEtagStore(store) : null; // no localStorage → no cache, the page works as before
+let readAt = null; // ISO time of the real read on screen
+let reused = false; // true while the screen shows a read made < 5 minutes ago without any API request
+let rate = null; // { calls200, calls304, ... } of the last live read
 
 function valid(s) {
   if (!s || s.schema !== SCHEMA || s.repo !== REPO || !Array.isArray(s.team)) return false;
   try { return assertPublicSafe(s, REPO); } catch { return false; }
 }
 
-async function loadSnapshot() {
-  limit = null;
+async function loadSnapshot(force = false) {
+  limit = null; reused = false;
   try {
     const res = await fetch('../app/snapshot.json', { cache: 'no-store' });
     if (res.ok) { const s = await res.json(); if (valid(s)) { source = '伺服器快照'; return s; } }
@@ -34,8 +41,12 @@ async function loadSnapshot() {
   // Limited earlier and the reset time has not come: no read at all (no automatic retry while limited).
   const until = store ? limitedUntil(store, Date.now()) : null;
   if (until) { limit = { resetAt: until }; return null; }
+  // Read successfully less than 5 minutes ago in this browser → show that read, send no request. The refresh button forces a read.
+  const last = store ? loadLast(store, REPO, valid) : null;
+  if (!force && last && reusable(last.savedAt, Date.now())) { source = '瀏覽器即時讀取公開 GitHub'; readAt = last.savedAt; reused = true; return last.snap; }
   try {
-    const src = await collect({ repo: REPO });
+    const src = await collect({ repo: REPO, etagStore });
+    rate = src.rate ?? null;
     const rl = detectRateLimit(src);
     if (rl.limited) { limit = { resetAt: rl.resetAt }; if (store) rememberLimit(store, rl.resetAt); return null; }
     if (store) clearLimit(store);
@@ -43,7 +54,7 @@ async function loadSnapshot() {
     const now = new Date().toISOString();
     const s = project(src, now);
     assertPublicSafe(s, REPO);
-    source = '瀏覽器即時讀取公開 GitHub';
+    source = '瀏覽器即時讀取公開 GitHub'; readAt = now;
     if (store && src.complete !== false && collectionHealth(src).all) saveLast(store, s, now, REPO);
     return s;
   } catch { return null; }
@@ -64,7 +75,7 @@ try {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
   throw e;
 }
-window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v), labelBoxes: () => office.labelBoxes() };
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v), labelBoxes: () => office.labelBoxes(), read: () => ({ reused, readAt, rate, reuseMs: REUSE_MS }) };
 
 // Bottom buttons: 外觀 / 1F / 2F / 3F (keys 1–4). Labels show only on 2F, where the figures are.
 $('views').innerHTML = VIEW_IDS.map((id, i) => `<button type="button" data-v="${id}" aria-keyshortcuts="${i + 1}" aria-pressed="${id === 'ext'}">${esc(VIEW_LABEL[id])}</button>`).join('');
@@ -156,20 +167,28 @@ function showSheet(seat) {
 }
 
 let lastSnap = null;
+// A reused read says how old it is (recomputed on every apply, i.e. every minute); a fresh live read shows its 200/304 counts.
+function sourceText() {
+  if (reused && readAt) return `${source}｜${readAgeText(readAt, Date.now())}`;
+  return rate && source.includes('即時') ? `${source}｜本次 GitHub 回應 200：${rate.calls200 ?? 0} 次，304：${rate.calls304 ?? 0} 次` : source;
+}
 function apply() {
   const nowIso = new Date().toISOString();
   model = SIM ? simulate(nowIso) : limit ? limitedModel(store ? loadLast(store, REPO, valid) : null, limit.resetAt, nowIso) : fromSnapshot(lastSnap, nowIso);
   office.update(model);
   drawLabels();
   document.body.classList.toggle('sim', model.mode === 'sim');
-  $('banner').textContent = `${model.banner}${source && model.mode === 'real' && !model.limited ? `｜${source}` : ''}｜${model.globalStop}`;
+  $('banner').textContent = `${model.banner}${source && model.mode === 'real' && !model.limited ? `｜${sourceText()}` : ''}｜${model.globalStop}`;
   // An open detail sheet is re-rendered from the new model so it never shows an older STOP or authorisation.
   if (openSeat && !$('sheet').hidden) showSheet(openSeat);
 }
-async function refresh() {
-  if (SIM) source = '模擬'; else lastSnap = await loadSnapshot();
+async function refresh(force = false) {
+  if (SIM) source = '模擬'; else lastSnap = await loadSnapshot(force);
   apply();
 }
+// 重新整理: forced read, but as conditional requests (If-None-Match), not a full re-download.
+let busy = false;
+$('refresh').addEventListener('click', async () => { if (busy || SIM) return; busy = true; $('refresh').disabled = true; try { await refresh(true); } finally { busy = false; $('refresh').disabled = false; } });
 await refresh();
 // Snapshot mode re-reads once every 5 minutes while visible; the live path is not repeated (60 requests/hour).
 // Freshness is re-evaluated every minute from the data already loaded, so an old live read turns 已過期 on time.

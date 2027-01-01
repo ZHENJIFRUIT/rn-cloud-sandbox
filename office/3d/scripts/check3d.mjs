@@ -15,7 +15,7 @@ import { join } from 'node:path';
 const [outDir = '.', base = 'http://127.0.0.1:8787/office/3d/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
 const port = 9341;
-const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'rn101-'))}`, '--no-first-run', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', 'about:blank'], { stdio: 'ignore' });
+const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'rn101-'))}`, '--no-first-run', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', ...(process.env.CHECK3D_CHROME_ARGS ? process.env.CHECK3D_CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws;
 for (let i = 0; i < 50 && !ws; i++) { try { const v = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); const page = v.find((t) => t.type === 'page'); if (page) ws = page.webSocketDebuggerUrl; } catch { await sleep(200); } }
@@ -30,12 +30,15 @@ const errors = [];
 // HTTP error, console error or exception) is a failure.
 const KNOWN_404 = /\/office\/app\/snapshot\.json(?:\?.*)?$/;
 const known404 = [];
+// RN-OFFICE-008: every api.github.com response the page receives (status 200 / 304 / other), counted per page load.
+let apiSeen = [];
 sock.addEventListener('message', (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
   if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails?.exception?.description ?? d.params.exceptionDetails?.text);
   if (d.method === 'Network.responseReceived') {
     const { status, url } = d.params.response;
+    if (url.startsWith('https://api.github.com/')) apiSeen.push(status);
     if (status === 404 && KNOWN_404.test(url)) known404.push(url);
     else if (status >= 400) errors.push(`HTTP ${status} ${url}`);
   }
@@ -114,9 +117,25 @@ for (const d of devices) {
   await send('Emulation.setDeviceMetricsOverride', { width: d.width, height: d.height, deviceScaleFactor: d.dsf, mobile: d.mobile });
   await send('Emulation.setTouchEmulationEnabled', { enabled: d.mobile });
   if (d.ua) await send('Emulation.setUserAgentOverride', { userAgent: d.ua });
+  await send('Storage.clearDataForOrigin', { origin: new URL(base).origin, storageTypes: 'local_storage' });
+  apiSeen = [];
   await send('Page.navigate', { url: base });
   await ready();
   results.push(await waitFloor(d.name, 'ext'));
+  // RN-OFFICE-008 browser cache. (1) first load with an empty cache: ≤ 12 × 200. (2) reload inside 5 minutes: 0 requests, banner says
+  // how old the read is. (3) the stored read made 6 minutes old (localStorage time stamp): all answers are 304, 0 × 200 — valid while the
+  // public data does not change between the loads.
+  const cnt = (a) => ({ n200: a.filter((x) => x === 200).length, n304: a.filter((x) => x === 304).length, other: a.filter((x) => x !== 200 && x !== 304).length, total: a.length });
+  const first = cnt(apiSeen);
+  results.push({ check: `${d.name} cache: first load`, ...first, ok: first.n200 >= 1 && first.n200 <= 12 && first.n304 === 0 && first.other === 0 });
+  apiSeen = []; await send('Page.navigate', { url: base }); await ready(); await sleep(1500);
+  const again = cnt(apiSeen); const rb = await evalJs(`document.getElementById('banner').textContent`);
+  results.push({ check: `${d.name} cache: reload within 5 minutes sends no GitHub request`, ...again, banner: rb, ok: again.total === 0 && /分鐘前讀取（台北時間 \d\d:\d\d）/.test(rb) });
+  await evalJs(`(() => { const o = JSON.parse(localStorage.getItem('rn101.lastSnapshot')); o.savedAt = new Date(Date.now() - 6 * 60_000).toISOString(); localStorage.setItem('rn101.lastSnapshot', JSON.stringify(o)); })()`);
+  apiSeen = []; await send('Page.navigate', { url: base }); await ready(); await sleep(1500);
+  const aged = cnt(apiSeen);
+  results.push({ check: `${d.name} cache: reload after 5 minutes → conditional requests, all 304`, ...aged, ok: aged.total >= 1 && aged.n200 === 0 && aged.other === 0 });
+  await ready();
   const ext = await evalJs(probe);
   await shot(`${d.name}-exterior`);
   results.push({ check: `${d.name} exterior shows no floor title`, ok: (await evalJs(`document.getElementById('floortitle').hidden`)) === true });

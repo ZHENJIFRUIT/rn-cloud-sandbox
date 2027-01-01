@@ -12,20 +12,40 @@ export class FetchError extends Error {
   constructor(code, status = null) { super(code); this.code = code; this.status = status; }
 }
 
-export function makeClient({ fetchImpl = globalThis.fetch, token = null } = {}) {
-  const rate = { remaining: null, limit: null, reset: null, calls: 0 };
+// RN-OFFICE-008: only GET responses of this public repository may be cached (by ETag), nothing else.
+export const CACHE_PREFIX = 'repos/ZHENJIFRUIT/rn-cloud-sandbox/';
+
+// etagStore (optional, browsers only): { get(key) → {etag, body, at} | null, set(key, {etag, body, at}) }. Without it the
+// client behaves exactly as before. With it, a cached ETag is sent as If-None-Match; a 304 means GitHub just confirmed the
+// data did not change, so the cached body IS the current data (and the call is not counted against the read limit).
+// The cache is never used for a source that failed to read: it only answers a 304.
+export function makeClient({ fetchImpl = globalThis.fetch, token = null, etagStore = null, now = () => Date.now() } = {}) {
+  const rate = { remaining: null, limit: null, reset: null, calls: 0, calls200: 0, calls304: 0 };
+  const store = (fn) => { try { return fn(); } catch { return null; } }; // a broken store never breaks a read
   async function get(path) {
     const headers = { accept: 'application/vnd.github+json' };
     if (token) headers.authorization = `Bearer ${token}`;
+    const cacheable = !!etagStore && path.startsWith(CACHE_PREFIX);
+    const hit = cacheable ? store(() => etagStore.get(path)) : null;
+    if (hit && typeof hit.etag === 'string' && hit.etag && hit.body !== undefined) headers['if-none-match'] = hit.etag;
     let res;
-    try { res = await fetchImpl(`${API}/${path}`, { headers }); } catch { throw new FetchError('NETWORK'); }
+    try { res = await fetchImpl(`${API}/${path}`, { headers, cache: 'no-store' }); } catch { throw new FetchError('NETWORK'); }
     rate.calls++;
+    if (res.status === 304) rate.calls304++; else if (res.ok) rate.calls200++;
     const h = (k) => res.headers?.get?.(k) ?? null;
     if (h('x-ratelimit-remaining') != null) { rate.remaining = Number(h('x-ratelimit-remaining')); rate.limit = Number(h('x-ratelimit-limit')); rate.reset = Number(h('x-ratelimit-reset')); }
     if (res.status === 404) throw new FetchError('NOT_FOUND', 404);
     if ((res.status === 403 || res.status === 429) && rate.remaining === 0) throw new FetchError('RATE_LIMITED', res.status);
+    if (res.status === 304 && headers['if-none-match']) {
+      store(() => etagStore.set(path, { etag: hit.etag, body: hit.body, at: now() })); // mark as recently used
+      return structuredClone(hit.body);
+    }
     if (!res.ok) throw new FetchError(`HTTP_${res.status}`, res.status);
-    try { return await res.json(); } catch { throw new FetchError('INVALID_JSON'); }
+    let body;
+    try { body = await res.json(); } catch { throw new FetchError('INVALID_JSON'); }
+    const etag = h('etag');
+    if (cacheable && etag) store(() => etagStore.set(path, { etag, body: structuredClone(body), at: now() }));
+    return body;
   }
   async function list(path) {
     const out = [];
@@ -71,8 +91,8 @@ async function readJsonBlob(client, repo, sha) {
 
 // Returns the raw sources core.project() expects. Comment bodies stay in memory for parsing; the snapshot that
 // project() returns carries none of them.
-export async function collect({ repo, fetchImpl, token = null, now = () => new Date().toISOString() } = {}) {
-  const client = makeClient({ fetchImpl, token });
+export async function collect({ repo, fetchImpl, token = null, now = () => new Date().toISOString(), etagStore = null } = {}) {
+  const client = makeClient({ fetchImpl, token, etagStore });
   const src = { repo, collectedAt: now(), board: null, inboxes: null, ledger: null, trees: {}, grants: {} };
   try {
     const comments = await client.list(`repos/${repo}/issues/${BOARD_ISSUE}/comments`);

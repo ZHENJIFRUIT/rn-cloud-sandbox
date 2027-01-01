@@ -194,7 +194,7 @@ test('localStorage holds only the structured snapshot, and only when it passes a
 test('page wiring: limited uses limitedModel; the banner carries no source label then; CSP unchanged (no new origin)', () => {
   const app = read('office/3d/app.mjs');
   assert.match(app, /limit \? limitedModel\(/);
-  assert.match(app, /!model\.limited \? `｜\$\{source\}`/);
+  assert.match(app, /!model\.limited \? `｜\$\{sourceText\(\)\}`/); // RN-OFFICE-008: the label goes through sourceText()
   assert.match(read('office/3d/index.html'), /connect-src 'self' https:\/\/api\.github\.com;/);
 });
 

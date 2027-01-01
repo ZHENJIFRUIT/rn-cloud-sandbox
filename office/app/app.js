@@ -5,11 +5,16 @@
 import { renderView, renderNav, VIEWS } from './lib/render.mjs';
 import { project, assertPublicSafe, collectionHealth, SCHEMA } from './lib/core.mjs';
 import { collect } from './lib/github.mjs';
+import { makeEtagStore } from './lib/etagstore.mjs';
+import { reusable, readAgeText, saveRead, loadRead } from './lib/reuse.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const KEY = 'rnoc:last';
+const READ_KEY = 'rnoc:read'; // last successful live read + its time (RN-OFFICE-008: reused for 5 minutes, no API request)
 const AUTO_MS = 5 * 60_000;
-const st = { snapshot: null, offline: false, loadError: null, mode: '', rate: null, busy: false };
+const store = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
+const etagStore = store ? makeEtagStore(store) : null;
+const st = { snapshot: null, offline: false, loadError: null, mode: '', rate: null, busy: false, readAt: null, reused: false };
 const $ = (id) => document.getElementById(id);
 const view = () => (VIEWS.some((v) => `#${v.id}` === location.hash) ? location.hash.slice(1) : 'home');
 
@@ -25,7 +30,9 @@ function draw() {
   $('main').innerHTML = renderView(v, { ...st, now: new Date().toISOString() });
   $('nav').innerHTML = renderNav(v);
   const rate = st.rate?.remaining != null ? `，GitHub 剩餘額度 ${st.rate.remaining}/${st.rate.limit}` : '';
-  $('mode').textContent = `${st.mode}${rate}${st.busy ? '，讀取中…' : ''}`;
+  const counts = st.rate && !st.reused ? `，本次回應 200：${st.rate.calls200 ?? 0} 次、304：${st.rate.calls304 ?? 0} 次` : '';
+  const age = st.reused && st.readAt ? `，${readAgeText(st.readAt, Date.now())}` : '';
+  $('mode').textContent = `${st.mode}${age}${rate}${counts}${st.busy ? '，讀取中…' : ''}`;
   for (const b of [$('refresh'), $('live')]) b.disabled = st.busy;
 }
 
@@ -39,7 +46,7 @@ async function fromSnapshot() {
 }
 
 async function fromLive() {
-  const src = await collect({ repo: REPO });
+  const src = await collect({ repo: REPO, etagStore });
   st.rate = src.rate;
   const health = collectionHealth(src);
   // Nothing usable: a failure, so the last good snapshot stays on screen labelled offline/error.
@@ -49,20 +56,24 @@ async function fromLive() {
   return { s, complete: health.all };
 }
 
-async function load(kind) {
+async function load(kind, force = false) {
   if (st.busy) return;
   st.busy = true; draw();
   try {
     let s = kind === 'live' ? null : await fromSnapshot();
     let complete = true;
     if (s === 'missing') kind = 'live';
-    if (kind === 'live') ({ s, complete } = await fromLive());
+    st.reused = false;
+    const last = kind === 'live' && !force && store ? loadRead(store, READ_KEY, REPO, valid) : null;
+    if (last && reusable(last.savedAt, Date.now())) { s = last.snap; complete = true; st.readAt = last.savedAt; st.reused = true; } // read < 5 minutes ago: no request
+    else if (kind === 'live') { ({ s, complete } = await fromLive()); st.readAt = new Date().toISOString(); }
     else complete = s.complete === true;
     st.snapshot = s; st.offline = false; st.loadError = null;
     st.mode = kind === 'live' ? '來源：瀏覽器即時讀取公開 GitHub' : '來源：伺服器快照 snapshot.json';
     // A partial read (live or snapshot) is shown with its failed sources flagged, but never replaces the last
     // complete snapshot kept for offline use.
     if (complete) save(s);
+    if (complete && kind === 'live' && !st.reused && store) saveRead(store, READ_KEY, s, st.readAt, REPO);
   } catch (e) {
     const last = st.snapshot ?? cached();
     st.snapshot = last; st.offline = true;
@@ -73,8 +84,8 @@ async function load(kind) {
   }
 }
 
-$('refresh').addEventListener('click', () => load(st.mode.includes('即時') ? 'live' : 'snapshot'));
-$('live').addEventListener('click', () => load('live'));
+$('refresh').addEventListener('click', () => load(st.mode.includes('即時') ? 'live' : 'snapshot', true)); // buttons force a read (conditional requests)
+$('live').addEventListener('click', () => load('live', true));
 addEventListener('hashchange', () => { draw(); $('main').focus({ preventScroll: true }); scrollTo(0, 0); });
 addEventListener('online', () => load('snapshot'));
 // Snapshot mode refreshes itself while visible (one request); live mode never auto-refreshes (rate limit).
