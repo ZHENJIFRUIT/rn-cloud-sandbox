@@ -1,10 +1,16 @@
 {
   "seat": "MAYA",
   "approvedBy": "NOVA",
-  "approval": "7880100416",
-  "activates": "2026-12-20T04:00:00Z",
-  "expires": "2026-12-27T04:00:00Z",
-  "kinds": ["product-research", "copy-assets", "marketing-plan", "data-analysis"],
+  "approval": "8273459174",
+  "activates": "2027-01-01T08:12:52Z",
+  "expires": null,
+  "kinds": [
+    "character-design",
+    "interior-design",
+    "visual-assets"
+  ],
   "dailyTasks": 4,
-  "revoked": false
+  "revoked": false,
+  "mode": "standing",
+  "generation": "b8d25d9ad7d9fa11173f8d605ee80482"
 }
