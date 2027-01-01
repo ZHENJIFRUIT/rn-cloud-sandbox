@@ -3,7 +3,7 @@
 // it ends only by revocation (delete duty/CLAUDE.json, "revoked": true, or intake/STOP-CLAUDE) or the global STOP.
 // It authorises two kinds only:
 //   ack-smoke  run the existing tests and report; no repository change.
-//   dev-task   develop ONE sandbox change on a new branch rn-pilot/claude/<eventId> and open a DRAFT PR into the
+//   dev-task   develop ONE sandbox change on a new branch rn-pilot/claude-<eventId> and open a DRAFT PR into the
 //              dispatched base; never merge, never push to an existing branch, never deploy.
 // RN SELECT (storefront-compliance), Shopee and Amazon work stay out of the standing whitelist.
 import { liveLines } from './protocol.mjs';
@@ -18,7 +18,11 @@ const BASE_RE = /^rn-pilot\/[a-z0-9][a-z0-9-]{0,48}$/;
 const DENIED_BASES = ['rn-pilot/intake-001'];
 export const DEV_TASK_RE = /^RN-(INFRA|OFFICE|ART)-\d{3}$/; // every family here must also parse in protocol LINE_RE
 
-export const workBranch = (eventId) => `rn-pilot/claude/${eventId}`;
+export const workBranch = (eventId) => `rn-pilot/claude-${eventId}`;
+// After the draft PR: at most this many CODEX review-fix rounds, fast-forward pushes to the same workBranch only
+// (Owner approval 2027-01-01). The 60-minute task limit still ends the task.
+export const DEV_REVIEW_FIX_ROUNDS = 3;
+export const CODEX_BOT = "chatgpt-codex-connector[bot]";
 export const devBaseOk = (b) => typeof b === 'string' && BASE_RE.test(b) && !DENIED_BASES.includes(b);
 
 // Exact six-line dispatch body:

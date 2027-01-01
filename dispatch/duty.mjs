@@ -20,7 +20,7 @@ import { CLAUDE_STANDING_APPROVAL, STANDING_KINDS_CLAUDE, claudeStandingScope, w
 
 export const DUTY_MAX_DAYS = 7;
 export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis', OUTREACH_KIND], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
-export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 4 };
+export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 20 }; // CLAUDE 20: Owner decision 2027-01-01 (RN-INFRA-014 follow-up)
 // One original attempt plus one retry per task id. A retry (same task id, new event id) is not a new task and
 // does not count toward the daily cap; it is only allowed after the earlier attempt failed or timed out.
 export const DUTY_ATTEMPTS_PER_TASK = 2;
