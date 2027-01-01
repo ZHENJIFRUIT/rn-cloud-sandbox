@@ -31,6 +31,7 @@ body.sim #banner { color: #8a5a00; font-weight: 700; }
 .lab .short { display: none; }
 body.compact .lab .full { display: none; } body.compact .lab .short { display: inline; }
 body.compact .lab { padding: 2px 5px; font-size: 10px; }
-body.lab-off #labels, body.lab-off #hint { display: none; }
+body.lab-off #labels { visibility: hidden; } /* hidden, not display:none, so label widths can still be measured */
+body.lab-off #hint { display: none; }
 #views button[aria-pressed=true] { background: #1f2328; color: #fff; border-color: #1f2328; }
 #views { justify-content: center; }

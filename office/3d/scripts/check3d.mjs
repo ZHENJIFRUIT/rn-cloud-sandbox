@@ -69,7 +69,7 @@ for (const d of devices) {
   await sleep(300); await shot(`${d.name}-sheet`);
   results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
   for (const v of ['3F', '1F']) {
-    await evalJs(`document.querySelector('#views button[data-v=${v}]').click()`);
+    await evalJs(`document.querySelector('#views button[data-v="${v}"]').click()`);
     await sleep(1200); await shot(`${d.name}-${v}`);
     const st = await evalJs('__rn101.stats()');
     results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, ok: st.view === v && st.sceneTriangles <= 60000 });

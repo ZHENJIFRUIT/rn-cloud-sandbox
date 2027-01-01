@@ -183,3 +183,10 @@ test('page has the four buttons wired, keys 1-4, and ≥44 px touch targets', ()
   assert.match(app, /KEY_TO_VIEW\[e\.key\]/);
   assert.match(readFileSync('office/3d/styles.css', 'utf8'), /#views button \{[^}]*min-height: 44px/);
 });
+
+test('CODEX round 1: hidden labels stay measurable; smoke-test selector quotes the floor value', () => {
+  const css = readFileSync('office/3d/styles.css', 'utf8');
+  assert.match(css, /body\.lab-off #labels \{ visibility: hidden; \}/);
+  assert.doesNotMatch(css, /lab-off #labels[^{]*\{[^}]*display: none/);
+  assert.match(readFileSync('office/3d/scripts/check3d.mjs', 'utf8'), /button\[data-v="\$\{v\}"\]/);
+});
