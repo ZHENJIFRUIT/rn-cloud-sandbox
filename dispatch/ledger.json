@@ -456,6 +456,24 @@
       "eventId": "D-20270101-007",
       "taskId": "RN101-ART-003",
       "kind": "3d-scene"
+    },
+    {
+      "at": "2027-01-01T12:40:24.103Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "8273459174",
+      "grantFingerprint": "0c3f4a8dfbfc83c47b7e70e5a463c7346b2c15760b1bafad91867ea42c50c0b0",
+      "session": "cse_015a1nFq7B2VwjuFbYj9wXx4",
+      "note": "",
+      "result": "claimed",
+      "commentId": 8281145601,
+      "eventId": "D-20270101-009",
+      "taskId": "RN101-ART-004",
+      "kind": "3d-scene",
+      "retry": false,
+      "operation": "produce-original-3d-scene",
+      "subject": "RN101 six AI staff figures",
+      "refComment": "8277043787"
     }
   ]
 }
