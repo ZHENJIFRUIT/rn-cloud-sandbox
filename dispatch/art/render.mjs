@@ -88,7 +88,26 @@ export function exportGlb(scene, clips) {
   const prev = globalThis.FileReader;
   globalThis.FileReader = NodeFileReader;
   return new GLTFExporter().parseAsync(scene, { binary: true, animations: clips, onlyVisible: true })
-    .then((b) => new Uint8Array(b)).finally(() => { globalThis.FileReader = prev; });
+    .then((b) => roundGlbJson(new Uint8Array(b))).finally(() => { globalThis.FileReader = prev; });
+}
+
+// Node 22 and Node 24 can differ in the last digits of derived doubles (sRGB -> linear colour, node transforms).
+// Round every float the exporter writes into material and node JSON to a fixed 6 decimals, then repack the JSON
+// chunk, so the same scene.json yields identical GLB bytes on every Node version. Binary data is untouched.
+export const GLB_DECIMALS = 6;
+const r6 = (x) => { const v = Math.round(x * 1e6) / 1e6; return Object.is(v, -0) ? 0 : v; };
+const roundDeep = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? v : r6(v)) : Array.isArray(v) ? v.map(roundDeep)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, roundDeep(x)])) : v);
+export function roundGlbJson(bytes) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength); const jl = b.readUInt32LE(12);
+  const json = JSON.parse(b.subarray(20, 20 + jl).toString('utf8'));
+  for (const k of ['materials', 'nodes']) if (json[k]) json[k] = roundDeep(json[k]);
+  let jb = Buffer.from(JSON.stringify(json), 'utf8');
+  jb = Buffer.concat([jb, Buffer.alloc((4 - (jb.length % 4)) % 4, 0x20)]);
+  const rest = b.subarray(20 + jl);
+  const out = Buffer.concat([b.subarray(0, 20), jb, rest]);
+  out.writeUInt32LE(out.length, 8); out.writeUInt32LE(jb.length, 12);
+  return new Uint8Array(out);
 }
 
 function clipNear(poly) {
