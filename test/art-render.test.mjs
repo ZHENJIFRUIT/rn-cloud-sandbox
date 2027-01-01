@@ -225,3 +225,18 @@ test('production kinds: exact dispatch, standing grant only when named, same cla
   assert.equal(authorizeClaim(cl.ledger, c.id, 'MAYA', now, { ...grant, revoked: true }, session).ok, undefined);
   assert.equal(authorizeClaim(cl.ledger, c.id, 'MAYA', now, grant, 'other').reason, 'CLAIM_SESSION_MISMATCH');
 });
+
+test('rasterizer clips at the near plane: a camera standing on a large floor still sees the floor', async () => {
+  const { inflateSync } = await import('node:zlib');
+  const spec = { format: 'rn-art-scene/1', title: 'floor clip', task: 'RN101-ART-009', author: 'MAYA', original: true, background: '#ffffff',
+    camera: { position: [0, 1, 3], target: [0, 0, 0], fov: 60 }, light: { ambient: 1, direction: [0, 1, 0], intensity: 0 },
+    materials: { navy: { color: '#1f3a5f' } }, objects: [{ id: 'floor', shape: 'plane', size: [20, 20], material: 'navy' }] };
+  const r = await renderScene(JSON.stringify(spec));
+  assert.equal(r.ok, true, JSON.stringify(r.errs));
+  const png = r.files['preview.png'];
+  const idat = []; for (let o = 8; o < png.length;) { const n = png.readUInt32BE(o); const type = png.toString('ascii', o + 4, o + 8); if (type === 'IDAT') idat.push(png.subarray(o + 8, o + 8 + n)); o += 12 + n; }
+  const raw = inflateSync(Buffer.concat(idat)); const row = 1 + 640 * 3;
+  const px = (x, y) => [...raw.subarray(y * row + 1 + 3 * x, y * row + 4 + 3 * x)];
+  assert.deepEqual(px(320, 470), [0x1f, 0x3a, 0x5f], 'floor right under the camera is drawn');
+  assert.deepEqual(px(320, 5), [255, 255, 255], 'sky above the horizon stays background');
+});

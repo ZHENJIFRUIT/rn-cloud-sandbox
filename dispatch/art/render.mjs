@@ -80,6 +80,16 @@ export function exportGlb(scene, clips) {
     .then((b) => new Uint8Array(b)).finally(() => { globalThis.FileReader = prev; });
 }
 
+function clipNear(poly) {
+  const out = []; const d = (q) => q[2] + q[3];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]; const q = poly[(i + 1) % poly.length]; const dp = d(p); const dq = d(q);
+    if (dp >= 0) out.push(p);
+    if ((dp >= 0) !== (dq >= 0)) { const t = dp / (dp - dq); out.push(p.map((x, k) => x + (q[k] - x) * t)); }
+  }
+  return out;
+}
+
 const toSrgb = (c) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)));
 
 export function rasterize(scene, spec, { width, height, ss } = PREVIEW, deadline = Infinity) {
@@ -101,43 +111,48 @@ export function rasterize(scene, spec, { width, height, ss } = PREVIEW, deadline
     if (Date.now() > deadline) throw new Error('RENDER_TIME_LIMIT');
     const g = mesh.geometry; const pos = g.attributes.position; const nor = g.attributes.normal; const m = mesh.material;
     nm.getNormalMatrix(mesh.matrixWorld);
-    const count = pos.count; const sx = new Float64Array(count); const sy = new Float64Array(count);
-    const sz = new Float64Array(count); const ok = new Uint8Array(count); const col = new Float32Array(count * 3);
+    const count = pos.count; const cv = new Float64Array(count * 4); const col = new Float32Array(count * 3);
     for (let k = 0; k < count; k++) {
       v.fromBufferAttribute(pos, k).applyMatrix4(mesh.matrixWorld);
       clip.set(v.x, v.y, v.z, 1).applyMatrix4(vp);
-      if (clip.w > 0.05) {
-        ok[k] = 1; sx[k] = ((clip.x / clip.w + 1) / 2) * W; sy[k] = ((1 - clip.y / clip.w) / 2) * H; sz[k] = clip.z / clip.w;
-      }
+      cv[4 * k] = clip.x; cv[4 * k + 1] = clip.y; cv[4 * k + 2] = clip.z; cv[4 * k + 3] = clip.w;
       nrm.fromBufferAttribute(nor, k).applyMatrix3(nm).normalize();
       const lit = spec.light.ambient + spec.light.intensity * Math.max(0, nrm.dot(L));
       col[3 * k] = m.color.r * lit + m.emissive.r; col[3 * k + 1] = m.color.g * lit + m.emissive.g; col[3 * k + 2] = m.color.b * lit + m.emissive.b;
     }
+    const vert = (k) => [cv[4 * k], cv[4 * k + 1], cv[4 * k + 2], cv[4 * k + 3], col[3 * k], col[3 * k + 1], col[3 * k + 2]];
     const idx = g.index ? g.index.array : null; const tris = (idx ? idx.length : count) / 3;
     for (let t = 0; t < tris; t++) {
       const a = idx ? idx[3 * t] : 3 * t; const b = idx ? idx[3 * t + 1] : 3 * t + 1; const c = idx ? idx[3 * t + 2] : 3 * t + 2;
-      if (!ok[a] || !ok[b] || !ok[c]) continue;
-      const area = (sx[b] - sx[a]) * (sy[c] - sy[a]) - (sx[c] - sx[a]) * (sy[b] - sy[a]);
-      if (area >= 0) continue; // back face (screen y points down, so front faces have negative area)
-      const x0 = Math.max(0, Math.floor(Math.min(sx[a], sx[b], sx[c]))); const x1 = Math.min(W - 1, Math.ceil(Math.max(sx[a], sx[b], sx[c])));
-      const y0 = Math.max(0, Math.floor(Math.min(sy[a], sy[b], sy[c]))); const y1 = Math.min(H - 1, Math.ceil(Math.max(sy[a], sy[b], sy[c])));
-      for (let y = y0; y <= y1; y++) {
-        const py = y + 0.5;
-        for (let x = x0; x <= x1; x++) {
-          const px = x + 0.5;
-          const wa = ((sx[c] - sx[b]) * (py - sy[b]) - (sy[c] - sy[b]) * (px - sx[b])) / area;
-          const wb = ((sx[a] - sx[c]) * (py - sy[c]) - (sy[a] - sy[c]) * (px - sx[c])) / area;
-          const wc = 1 - wa - wb;
-          if (wa < 0 || wb < 0 || wc < 0) continue;
-          const z = wa * sz[a] + wb * sz[b] + wc * sz[c];
-          const p = y * W + x;
-          if (z < -1 || z > 1 || z >= depth[p]) continue;
-          depth[p] = z;
-          for (let ch = 0; ch < 3; ch++) rgb[3 * p + ch] = wa * col[3 * a + ch] + wb * col[3 * b + ch] + wc * col[3 * c + ch];
-        }
-      }
+      // Clip against the near plane (z >= -w in clip space) so triangles that pass behind the camera keep their
+      // visible part (Sutherland–Hodgman; a triangle becomes at most a quad, drawn as a fan).
+      const poly = clipNear([vert(a), vert(b), vert(c)]);
+      for (let i = 1; i + 1 < poly.length; i++) drawTri(poly[0], poly[i], poly[i + 1]);
     }
   });
+  function drawTri(p0, p1, p2) {
+    const S = [p0, p1, p2].map((q) => [((q[0] / q[3] + 1) / 2) * W, ((1 - q[1] / q[3]) / 2) * H, q[2] / q[3], q[4], q[5], q[6]]);
+    const [A, B, C] = S;
+    const area = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
+    if (!(area < 0)) return; // back face or degenerate (screen y points down, so front faces have negative area)
+    const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))); const x1 = Math.min(W - 1, Math.ceil(Math.max(A[0], B[0], C[0])));
+    const y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))); const y1 = Math.min(H - 1, Math.ceil(Math.max(A[1], B[1], C[1])));
+    for (let y = y0; y <= y1; y++) {
+      const py = y + 0.5;
+      for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5;
+        const wa = ((C[0] - B[0]) * (py - B[1]) - (C[1] - B[1]) * (px - B[0])) / area;
+        const wb = ((A[0] - C[0]) * (py - C[1]) - (A[1] - C[1]) * (px - C[0])) / area;
+        const wc = 1 - wa - wb;
+        if (wa < 0 || wb < 0 || wc < 0) continue;
+        const z = wa * A[2] + wb * B[2] + wc * C[2];
+        const p = y * W + x;
+        if (z < -1 || z > 1 || z >= depth[p]) continue;
+        depth[p] = z;
+        for (let ch = 0; ch < 3; ch++) rgb[3 * p + ch] = wa * A[3 + ch] + wb * B[3 + ch] + wc * C[3 + ch];
+      }
+    }
+  }
   const out = Buffer.alloc(height * (1 + width * 3));
   for (let y = 0; y < height; y++) {
     out[y * (1 + width * 3)] = 0; // PNG filter: none
