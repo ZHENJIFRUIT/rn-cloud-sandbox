@@ -215,6 +215,9 @@ export function buildFloor(id, ctx) {
       g.add(f);
       const stop = ctx.label('STOP', { size: 60, w: 256, bg: 'rgba(201,42,42,0.95)', color: '#ffffff' });
       stop.position.set(0, 0.45, -0.45); stop.scale.multiplyScalar(0.55); stop.visible = false; g.add(stop);
+      // Invisible hit proxy (desk + chair area): the desks are baked into the floor mesh, so tapping one must still pick its seat.
+      const proxy = new THREE.Mesh(new THREE.BoxGeometry(...(seat === 'NOVA' ? [3.2, 1.2, 1.8] : [1.8, 1.4, 1.9])), new THREE.MeshBasicMaterial({ visible: false }));
+      proxy.name = 'hit-proxy'; proxy.position.set(0, seat === 'NOVA' ? 0.6 : 0.7, seat === 'NOVA' ? -0.5 : 0.4); g.add(proxy);
       group.add(g);
       seats[seat] = { group: g, fig: f, screen, stopSign: stop, anim: 'unknown', phase: (seat.charCodeAt(0) * 7) % 6 };
     }

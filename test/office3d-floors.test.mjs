@@ -190,3 +190,16 @@ test('CODEX round 1: hidden labels stay measurable; smoke-test selector quotes t
   assert.doesNotMatch(css, /lab-off #labels[^{]*\{[^}]*display: none/);
   assert.match(readFileSync('office/3d/scripts/check3d.mjs', 'utf8'), /button\[data-v="\$\{v\}"\]/);
 });
+
+test('CODEX round 2: every seat group keeps a pickable desk proxy although the desks are baked', () => {
+  const f = buildFloor('2F', { THREE, tier: 'high', label });
+  f.group.updateMatrixWorld(true);
+  for (const [seat, o] of Object.entries(f.seats)) {
+    assert.ok(o.group.children.some((c) => c.name === 'hit-proxy' && c.material.visible === false), `${seat} proxy`);
+    // Ray straight down onto the desk top from above hits this seat's group.
+    const p = o.group.position;
+    const ray = new THREE.Raycaster(new THREE.Vector3(p.x, 6, p.z), new THREE.Vector3(0, -1, 0));
+    const proxy = o.group.children.find((c) => c.name === 'hit-proxy');
+    assert.ok(ray.intersectObject(proxy, false).length > 0, `${seat} desk area is hit`);
+  }
+});
