@@ -136,6 +136,12 @@ export function decideDuty(ledger, comment, inbox, { now, seat }, grant) {
   if (!s.open) return s;
   const p = dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant);
   if (!p.ok) return p;
+  // A standing grant only answers dispatches posted after it became active: a dispatch queued while the seat was
+  // revoked (or under an earlier generation) must not come back to life when a new grant is issued (stale, silent).
+  if (grant.mode === 'standing') {
+    const posted = Date.parse(comment?.created_at);
+    if (!Number.isFinite(posted) || posted < Date.parse(grant.activates)) return { ok: false, code: 6, reason: 'BEFORE_GRANT', eventId: p.eventId };
+  }
   const mine = dutyEntries(ledger, seat);
   const day = taipeiDay(now); const t = Date.parse(now);
   if (mine.some((e) => e.result === 'quota' && taipeiDay(e.at) === day)) return { ok: false, code: 4, reason: 'FREE_QUOTA_EXHAUSTED', eventId: p.eventId };
