@@ -141,3 +141,13 @@ test('CLAUDE routine and tool config agree with the guard', async () => {
   for (const t of ['Agent', 'WebSearch', 'WebFetch', 'CronCreate', 'PushNotification', 'SendMessage']) assert.ok(cfg.disallowed_tools.includes(t), t);
   assert.ok(cfg.allowed_tools.every((t) => !cfg.disallowed_tools.includes(t)));
 });
+
+test('every whitelisted dev task family parses end-to-end; other families are refused', () => {
+  for (const taskId of ['RN-INFRA-013', 'RN-OFFICE-003', 'RN-ART-001']) {
+    const q = prepareDutyDispatch({ ...pre, taskId });
+    assert.equal(q.ok, true, `${taskId} ${JSON.stringify(q)}`);
+    assert.equal(decideDuty(empty, comment(q.body), inbox, opts, grant).ok, true, taskId);
+  }
+  for (const taskId of ['RN-3D-001', 'RN101-3D-001', 'RN-SELECT-SAFETY-001', 'RN101-ART-001'])
+    assert.equal(prepareDutyDispatch({ ...pre, taskId }).ok, false, taskId);
+});

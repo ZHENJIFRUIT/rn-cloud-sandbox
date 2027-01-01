@@ -16,7 +16,7 @@ export const DEV_OPERATION = 'develop-draft-pr';
 // PR base: an existing pilot branch. Never main, never the canonical authority branch, never CLAUDE's own output.
 const BASE_RE = /^rn-pilot\/[a-z0-9][a-z0-9-]{0,48}$/;
 const DENIED_BASES = ['rn-pilot/intake-001'];
-const DEV_TASK_RE = /^RN-(INFRA|OFFICE|3D|ART)-\d{3}$/;
+export const DEV_TASK_RE = /^RN-(INFRA|OFFICE|ART)-\d{3}$/; // every family here must also parse in protocol LINE_RE
 
 export const workBranch = (eventId) => `rn-pilot/claude/${eventId}`;
 export const devBaseOk = (b) => typeof b === 'string' && BASE_RE.test(b) && !DENIED_BASES.includes(b);
