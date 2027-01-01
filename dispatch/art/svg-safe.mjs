@@ -88,7 +88,8 @@ function validateSvgInner(input) {
   if (buf.length > SVG_LIMITS.bytes) { fail('SVG_TOO_BIG'); return result(); }
   let s;
   try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { fail('NOT_UTF8'); return result(); }
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufeff\u202a-\u202e\u2066-\u2069]/.test(s)) { fail('CONTROL_CHAR'); return result(); }
+  // XML 1.0 Char production only (tab, LF, CR, U+0020–U+D7FF, U+E000–U+FFFD, U+10000–U+10FFFF), minus BOM and bidi controls.
+  if (/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]|[\ufeff\u202a-\u202e\u2066-\u2069]/u.test(s)) { fail('CONTROL_CHAR'); return result(); }
   if (s.includes('<!')) fail('DTD_COMMENT_OR_CDATA');
   const prolog = /^<\?xml version="1\.0" encoding="UTF-8"\?>[\x20\t\r\n]*/.exec(s);
   let i = prolog ? prolog[0].length : 0;

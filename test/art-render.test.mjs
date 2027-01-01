@@ -292,3 +292,10 @@ test('keyframe times stay strictly increasing in float32; XML-only whitespace in
   assert.equal(validateSvg(`${ok}<text x="1" y="1">RN\u00a0101</text></svg>`).ok, true, 'NBSP inside text content is fine');
   assert.equal(validateSvg(`${ok}\u00a0</svg>`).ok, false, 'NBSP is text, not whitespace, outside text elements');
 });
+
+test('SVG: only XML 1.0 characters are accepted', () => {
+  for (const ch of ['\uFFFE', '\uFFFF', '\u0001', '\u001f', '\u000c', '\uFEFF', '\u202E', '\u2067'])
+    assert.equal(validateSvg(`${ok}<text x="1" y="1">a${ch}b</text></svg>`).ok, false, `U+${ch.charCodeAt(0).toString(16)}`);
+  for (const ch of ['\u00e9', '\u4e2d', '\u{1F600}', '\uFFFD', '\uE000'])
+    assert.equal(validateSvg(`${ok}<text x="1" y="1">a${ch}b</text></svg>`).ok, true, `U+${ch.codePointAt(0).toString(16)}`);
+});
