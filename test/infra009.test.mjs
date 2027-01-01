@@ -23,7 +23,7 @@ test('new scoped task syntax and generator agree with actual duty parser',()=>{
   assert.equal(got.refComment,'8142231898');
 });
 test('authority and scope fail closed (CLAUDE, MAYA isolated)',()=>{
-  for(const g of [{...grant,approval:['12345678']},{...grant,kinds:['deploy']},{...grant,dailyTasks:5},{...grant,revoked:true},
+  for(const g of [{...grant,approval:['12345678']},{...grant,kinds:['deploy']},{...grant,dailyTasks:21},{...grant,revoked:true},
     {...grant,seat:'MAYA'}]) assert.equal(dutyState(g,'CLAUDE',time).open,false);
   assert.equal(dutyState(grant,'MAYA',time).open,false);
   assert.equal(authState({seat:'CLAUDE',now:time,stop:{stop:true},grantRead:{state:'present',grant},win:null}).reason,'STOP');

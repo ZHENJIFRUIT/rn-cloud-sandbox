@@ -19,6 +19,10 @@ const DENIED_BASES = ['rn-pilot/intake-001'];
 export const DEV_TASK_RE = /^RN-(INFRA|OFFICE|ART)-\d{3}$/; // every family here must also parse in protocol LINE_RE
 
 export const workBranch = (eventId) => `rn-pilot/claude-${eventId}`;
+// After the draft PR: at most this many CODEX review-fix rounds, fast-forward pushes to the same workBranch only
+// (Owner approval 2027-01-01). The 60-minute task limit still ends the task.
+export const DEV_REVIEW_FIX_ROUNDS = 3;
+export const CODEX_BOT = "chatgpt-codex-connector[bot]";
 export const devBaseOk = (b) => typeof b === 'string' && BASE_RE.test(b) && !DENIED_BASES.includes(b);
 
 // Exact six-line dispatch body:

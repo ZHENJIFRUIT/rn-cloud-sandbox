@@ -31,7 +31,7 @@ test('standing CLAUDE grant: no expiry, no renewal, exact approval/kinds/schema;
     { ...grant, expires: '2099-12-31T00:00:00Z' }, // a fake far-future date is refused, not needed
     { ...grant, approval: STANDING_APPROVAL }, { ...grant, approval: '8277043787' },
     { ...grant, kinds: ['storefront-compliance'] }, { ...grant, kinds: ['character-design'] }, { ...grant, kinds: ['deploy'] },
-    { ...grant, kinds: [DEV_KIND, DEV_KIND] }, { ...grant, kinds: [] }, { ...grant, dailyTasks: 5 }, { ...grant, dailyTasks: 0 },
+    { ...grant, kinds: [DEV_KIND, DEV_KIND] }, { ...grant, kinds: [] }, { ...grant, dailyTasks: 21 }, { ...grant, dailyTasks: 0 },
     { ...grant, generation: 'C'.repeat(32) }, { ...grant, generation: 'c'.repeat(31) }, { ...grant, approvedBy: 'CLAUDE' },
     { ...grant, extra: 1 }, { ...grant, revoked: true }, { ...grant, seat: 'MAYA' }, { ...grant, mode: 'window' },
   ]) assert.equal(dutyState(g, 'CLAUDE', now).open, false, JSON.stringify(g));
@@ -157,4 +157,25 @@ test('work branch is one level under rn-pilot/ (repo ruleset only-rn-pilot-branc
   assert.equal(b, 'rn-pilot/claude-D-20270101-003');
   assert.match(b, /^rn-pilot\/[^/]+$/);
   assert.equal(devBaseOk(b), false); // CLAUDE's own output can never be chosen as a PR base
+});
+
+test('daily ceiling: CLAUDE grant may allow up to 20 tasks, never 21; MAYA stays at 4', () => {
+  const now = '2027-01-02T00:00:00Z';
+  assert.equal(dutyState({ ...grant, dailyTasks: 20 }, 'CLAUDE', now).open, true);
+  assert.notEqual(dutyState({ ...grant, dailyTasks: 21 }, 'CLAUDE', now).open, true);
+  assert.notEqual(dutyState({ ...grant, dailyTasks: 0 }, 'CLAUDE', now).open, true);
+  assert.notEqual(dutyState({ ...mayaGrant, dailyTasks: 5 }, 'MAYA', now).open, true);
+});
+
+test('review-fix loop: routine caps CODEX fix rounds at DEV_REVIEW_FIX_ROUNDS, trusts only the CODEX bot, same branch only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { DEV_REVIEW_FIX_ROUNDS, CODEX_BOT } = await import('../dispatch/claude-standing.mjs');
+  const r = readFileSync(new URL('../dispatch/ROUTINE-CLAUDE-DUTY.md', import.meta.url), 'utf8');
+  assert.equal(DEV_REVIEW_FIX_ROUNDS, 3);
+  assert.ok(r.includes(`at most ${DEV_REVIEW_FIX_ROUNDS} CODEX review-fix rounds`));
+  assert.ok(r.includes(`findings and ROUND = ${DEV_REVIEW_FIX_ROUNDS}`));
+  assert.ok(r.includes(`"${CODEX_BOT}"`));
+  assert.ok(r.includes('fast-forward only'));
+  assert.ok(!/--force|push -f\b/.test(r));
+  assert.ok(r.includes('at most 20 new tasks per Taipei day'));
 });
