@@ -20,10 +20,12 @@ export const SHAPES = {
   torus: [2, (n) => 2 * n * Math.max(6, n / 2)],
   capsule: [2, (n) => 2 * n * (n + 2)],
 };
-const ID = /^[a-z][a-z0-9-]{0,31}$/;
-const HEX = /^#[0-9a-f]{6}$/;
-const TITLE = /^[\p{L}\p{N} ._()-]{1,80}$/u;
-const TASK = /^RN101-ART-\d{3}$/;
+// RegExp.test coerces arrays to strings (["box"] → "box"), so every pattern check requires a real string first.
+const strRe = (re) => ({ test: (v) => typeof v === 'string' && re.test(v) });
+const ID = strRe(/^[a-z][a-z0-9-]{0,31}$/);
+const HEX = strRe(/^#[0-9a-f]{6}$/);
+const TITLE = strRe(/^[\p{L}\p{N} ._()-]{1,80}$/u);
+const TASK = strRe(/^RN101-ART-\d{3}$/);
 
 function keysExactly(o, required, optional = []) {
   if (!o || typeof o !== 'object' || Array.isArray(o) || Object.getPrototypeOf(o) !== Object.prototype) return false;
@@ -75,7 +77,7 @@ export function validateScene(input) {
     const at = `OBJECT:${n}`;
     if (!keysExactly(o, ['id', 'shape', 'size', 'material'], ['segments', 'position', 'rotation', 'scale', 'parent'])) return fail(at);
     if (!ID.test(o.id) || ids.has(o.id)) return fail(`${at}:ID`);
-    if (!Object.hasOwn(SHAPES, o.shape)) return fail(`${at}:SHAPE`);
+    if (typeof o.shape !== 'string' || !Object.hasOwn(SHAPES, o.shape)) return fail(`${at}:SHAPE`);
     if (!vec(o.size, SHAPES[o.shape][0], 0.001, SCENE_LIMITS.size)) return fail(`${at}:SIZE`);
     if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 4 || o.segments > 48 || o.segments % 2)) return fail(`${at}:SEGMENTS`);
     if (typeof o.material !== 'string' || !mats || !Object.hasOwn(mats, o.material)) return fail(`${at}:MATERIAL`);

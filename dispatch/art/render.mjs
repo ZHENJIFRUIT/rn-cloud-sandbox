@@ -65,8 +65,19 @@ export function buildScene(spec) {
   }
   const clips = (spec.animations ?? []).map((c) => new THREE.AnimationClip(c.name, c.duration, c.tracks.map((t) => {
     if (t.property === 'rotation') {
-      const q = t.values.flatMap((v) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...rad(v))).toArray());
-      return new THREE.QuaternionKeyframeTrack(`${t.target}.quaternion`, t.times, q);
+      // Quaternions interpolate along the shortest path, so a 360° turn between two keys would vanish. Split each
+      // interval into steps of at most 90° per axis (linear in Euler angles) before converting.
+      const times = [t.times[0]]; const eul = [t.values[0]];
+      for (let i = 1; i < t.times.length; i++) {
+        const a = t.values[i - 1]; const b = t.values[i];
+        const n = Math.max(1, Math.ceil(Math.max(...a.map((x, k) => Math.abs(b[k] - x))) / 90));
+        for (let j = 1; j <= n; j++) {
+          times.push(t.times[i - 1] + ((t.times[i] - t.times[i - 1]) * j) / n);
+          eul.push(a.map((x, k) => x + ((b[k] - x) * j) / n));
+        }
+      }
+      const q = eul.flatMap((v) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...rad(v))).toArray());
+      return new THREE.QuaternionKeyframeTrack(`${t.target}.quaternion`, times, q);
     }
     return new THREE.VectorKeyframeTrack(`${t.target}.${t.property}`, t.times, t.values.flat());
   })));
@@ -211,10 +222,10 @@ export async function renderScene(sceneBytes) {
   const deadline = Date.now() + RENDER_LIMITS.ms;
   const v = validateScene(sceneBytes);
   if (!v.ok) return { ok: false, errs: v.errs };
-  const { scene, clips, triangles } = buildScene(v.spec);
-  if (triangles > SCENE_LIMITS.triangles) return { ok: false, errs: ['TOO_MANY_TRIANGLES'] };
-  let glb; let png;
+  let glb; let png; let triangles;
   try {
+    const built = buildScene(v.spec); const { scene, clips } = built; triangles = built.triangles;
+    if (triangles > SCENE_LIMITS.triangles) return { ok: false, errs: ['TOO_MANY_TRIANGLES'] };
     glb = await exportGlb(scene, clips);
     png = rasterize(scene, v.spec, PREVIEW, deadline);
   } catch (e) { return { ok: false, errs: [e.message === 'RENDER_TIME_LIMIT' ? e.message : 'RENDER_FAILED'] }; }

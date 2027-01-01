@@ -240,3 +240,19 @@ test('rasterizer clips at the near plane: a camera standing on a large floor sti
   assert.deepEqual(px(320, 470), [0x1f, 0x3a, 0x5f], 'floor right under the camera is drawn');
   assert.deepEqual(px(320, 5), [255, 255, 255], 'sky above the horizon stays background');
 });
+
+test('rotation keys keep full turns; malformed field types are refused without throwing', async () => {
+  const s = JSON.parse(SCENE);
+  s.animations = [{ name: 'spin', duration: 2, tracks: [{ target: 'fig-body', property: 'rotation', times: [0, 2], values: [[0, 0, 0], [0, 360, 0]] }] }];
+  const r = await renderScene(JSON.stringify(s));
+  assert.equal(r.ok, true, JSON.stringify(r.errs));
+  const gb = Buffer.from(r.files['scene.glb']); const gj = JSON.parse(gb.subarray(20, 20 + gb.readUInt32LE(12)).toString());
+  const sampler = gj.animations[0].samplers[gj.animations[0].channels[0].sampler];
+  assert.equal(gj.accessors[sampler.input].count, 5, '0→360° becomes 4 steps of 90°');
+  assert.deepEqual(gj.accessors[sampler.input].max, [2]);
+  for (const bad of [{ shape: ['box'] }, { shape: 7 }, { material: ['navy'] }, { id: ['floor'] }, { parent: ['floor'] }]) {
+    const m = JSON.parse(SCENE); Object.assign(m.objects[1], bad);
+    assert.equal(validateScene(JSON.stringify(m)).ok, false, JSON.stringify(bad));
+    assert.equal((await renderScene(JSON.stringify(m))).ok, false, JSON.stringify(bad));
+  }
+});
