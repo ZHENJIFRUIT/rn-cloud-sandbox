@@ -264,6 +264,20 @@
       "taskId": "RN-INFRA-014",
       "kind": "ack-smoke",
       "retry": false
+    },
+    {
+      "at": "2027-01-01T11:27:16.541Z",
+      "seat": "CLAUDE",
+      "mode": "duty",
+      "grant": "8277137436",
+      "grantFingerprint": "028d6ed28adcf1b119365ebcd0cae2dc7ea8769531bbf8dcc5293e248325f7bd",
+      "session": "cse_015a1nFpsR3Z7r2B9NJ49oZ5",
+      "note": "135/135",
+      "result": "done",
+      "commentId": 8279942976,
+      "eventId": "D-20270101-002",
+      "taskId": "RN-INFRA-014",
+      "kind": "ack-smoke"
     }
   ]
 }
