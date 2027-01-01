@@ -5,8 +5,9 @@ import { decideDuty, dutyState, lintPublic, quotaOk } from './duty.mjs';
 import { STANDING_APPROVAL, SOCIAL_KIND } from './standing-duty.mjs';
 import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachTaskId } from './merchant-outreach.mjs';
 import { ART_KINDS, artDispatchLines } from './art-duty.mjs';
+import { DEV_KIND, devDispatchLines } from './claude-standing.mjs';
 
-export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, channel, refComment, subject,
+export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, channel, refComment, subject, base,
   now, grant, ledger, stop, ownerAway, rate, routineVerified, inbox }) {
   const fail = (reason) => ({ ok: false, reason });
   if (ownerAway !== true) return fail('OWNER_AWAY_UNCONFIRMED');
@@ -33,6 +34,10 @@ export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, ch
     const art = seat === 'MAYA' && productId === undefined && channel === undefined && refComment === undefined ? artDispatchLines({ taskId, subject }) : null;
     if (!art) return fail('INVALID_ART_SCOPE');
     lines.push(...art);
+  } else if (kind === DEV_KIND) {
+    const dev = seat === 'CLAUDE' && productId === undefined && channel === undefined && subject === undefined ? devDispatchLines({ base, refComment }) : null;
+    if (!dev) return fail('INVALID_DEV_SCOPE');
+    lines.push(...dev);
   } else if (refComment !== undefined) {
     if (typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_REF');
     lines.push(`ref-comment: ${refComment}`);
