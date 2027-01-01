@@ -106,7 +106,8 @@ export function buildFloor(id, ctx) {
   const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null, labels: {} };
   const lambert = (o = {}) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
   // tag: furniture-specific labels are recorded in out.labels so a loaded MAYA model can move them onto its own furniture.
-  const label = (t, o, x, y, z, tag) => { const s = ctx.label(t, o); s.position.set(x, y, z); group.add(s); if (tag) out.labels[tag] = s; return s; };
+  // pri (RN-OFFICE-006): 2 = room name, 1 = anything else; the scene arranges labels on the screen by it (lib/labels.mjs).
+  const label = (t, o, x, y, z, tag, pri = 1) => { const s = ctx.label(t, o); s.position.set(x, y, z); s.userData.text = t; s.userData.pri = pri; group.add(s); if (tag) out.labels[tag] = s; return s; };
 
   const lift = () => {
     const { x, z } = LIFT_POS;
@@ -118,11 +119,11 @@ export function buildFloor(id, ctx) {
     out.doors = { left: dl, right: dr, x };
     label(`${id} 電梯`, { size: 50, w: 400, bg: 'rgba(33,37,41,0.92)', color: '#ffd43b' }, x, 3.2, z + 0.3);
   };
-  const shell = (title) => {
+  const shell = () => {
     bk.box(26, 0.1, 18, 0xdcd6cb, 0, -0.05, 0);
     bk.box(26, 3, 0.2, 0xf8f9fa, 0, 1.5, -9);
     bk.box(0.2, 3, 18, 0xf8f9fa, -13, 1.5, 0);
-    label(title, { size: 60, w: 640 }, -3, 2.5, -8.5);
+    // The floor title is a screen label now (office/3d/app.mjs, lib/labels.mjs): a 3D label here sat behind the wall or on top of others.
     lift();
   };
   const plant = (x, z) => { bk.geo(new THREE.ConeGeometry(0.35, 1.1, S(8)), 0x2f9e44, { x, y: 0.55, z }); bk.box(0.3, 0.2, 0.3, 0x6b5b45, x, 0.1, z); };
@@ -138,7 +139,7 @@ export function buildFloor(id, ctx) {
       bk.box(ww, 0.08, wd + 0.02, 0x6b7280, x + wx, 2.4, z + wz);
     }
     bk.box(w, 0.02, d, 0xe9e4da, x, 0.01, z);
-    label(name, { size: 56 }, x, 2.85, z - d / 2, tag);
+    label(name, { size: 56 }, x, 2.85, z - d / 2, tag, 2);
   };
   const deskStatic = (color, px, pz, rot) => {
     const c = Math.cos(rot), s = Math.sin(rot);
@@ -175,11 +176,11 @@ export function buildFloor(id, ctx) {
     out.sign.push(plateLabel);
     for (const x of [-9, 9]) { bk.geo(new THREE.ConeGeometry(1.1, 3, S(10)), 0x2f9e44, { x, y: 1.5, z: 13 }); }
   } else if (id === '1F') {
-    shell('RN 101｜1F 接待大廳');
+    shell();
     bk.box(5, 1.1, 0.9, 0x6b5b45, 0, 0.55, -2);                        // reception counter
     bk.box(5.2, 0.08, 1.1, 0xd9c7a7, 0, 1.13, -2);
     bk.box(4, 1.6, 0.08, 0x212529, 0, 1.9, -4.2);                      // lobby display wall
-    label('RN 101 接待', { size: 56 }, 0, 3, -4.2, 'reception');
+    label('RN 101 接待', { size: 56 }, 0, 3, -4.2, 'reception', 2);
     out.slots['lobby-display'] = { x: 0, y: 1.9, z: -4.1 };
     bk.box(6, 0.02, 5, 0xe9e4da, -6.5, 0.01, 4);                       // waiting area rug
     sofa(-8, 5.5, 0); sofa(-4.8, 5.5, 0); sofa(-10, 3, Math.PI / 2);
@@ -188,7 +189,7 @@ export function buildFloor(id, ctx) {
     label('電梯廳', { size: 50, w: 320 }, 8.2, 2.3, -6);
     plant(-11, -7); plant(11, 6);
   } else if (id === '2F') {
-    shell('RN 101｜2F AI 員工辦公區');
+    shell();
     // NOVA command desk: curved console with a wall display behind it.
     bk.geo(new THREE.CylinderGeometry(1.6, 1.6, 0.8, S(24), 1, true, Math.PI * 1.15, Math.PI * 0.7), 0x495057, { x: 0, y: 0.4, z: 0.2 });
     bk.geo(new THREE.RingGeometry(1.25, 1.65, S(24), 1, Math.PI * 1.15, Math.PI * 0.7), 0xd9c7a7, { x: 0, y: 0.81, z: 0.2, rx: -Math.PI / 2 });
@@ -228,12 +229,12 @@ export function buildFloor(id, ctx) {
     }
     out.seats = seats;
   } else if (id === '3F') {
-    shell('RN 101｜3F RIVER 董事長辦公室');
+    shell();
     bk.box(3.2, 0.08, 1.2, 0x6b5b45, 0, 0.76, -3);                    // chairman's desk (RIVER is a person: no figure)
     for (const x of [-1.4, 1.4]) bk.box(0.08, 0.72, 1.1, 0x55585e, x, 0.36, -3);
     bk.box(0.6, 0.08, 0.6, 0x212529, 0, 0.5, -1.9); bk.box(0.6, 0.6, 0.1, 0x212529, 0, 0.85, -1.6);
     bk.box(0.9, 0.5, 0.05, 0x2b2f36, 0, 1.15, -3.3);
-    label('RIVER 董事長', { size: 56 }, 0, 2.6, -3, 'chairman');
+    label('RIVER 董事長', { size: 56 }, 0, 2.6, -3, 'chairman', 2);
     bk.box(4.5, 1.6, 0.08, 0x343a40, 0, 1.6, -8.8);                   // gallery wall
     out.slots['gallery-wall'] = { x: 0, y: 1.6, z: -8.7 };
     bk.box(4, 0.8, 0.5, 0x6b5b45, -7, 0.4, -8.5);                      // credenza

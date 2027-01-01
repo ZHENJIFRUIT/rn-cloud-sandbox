@@ -9,6 +9,7 @@ import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from 
 import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
 import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
 import { frameFor, LABEL_MARGIN } from './frame.mjs';
+import { avoidOverlap, PRI } from './labels.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
 function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255,0.92)', w = 512 } = {}) {
@@ -324,12 +325,99 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     controls.update();
     clampCamera();
     doors();
+    arrange();
     animate(ms / 1000);
     renderer.render(scene, camera);
     frames++;
     if (ms - fpsT >= 1000) { fps = Math.round((frames * 1000) / (ms - fpsT)); frames = 0; fpsT = ms; }
   }
   requestAnimationFrame(loop);
+
+  // ---- RN-OFFICE-006: arrange the floor's 3D labels on the screen. layout: { bounds: {x0,y0,x1,y1} (px, the part of the canvas
+  // not under the top banner / bottom buttons), fixed: [{x,y,w,h}] (DOM boxes: floor title, status boxes) } from app.mjs.
+  let layout = { bounds: null, fixed: [] };
+  const lray = new THREE.Raycaster(), lv = new THREE.Vector3(), ldir = new THREE.Vector3(), lcam = new THREE.Vector3();
+  let arranged = { view: null, boxes: [], key: '' };
+  const floorLabels = (f) => { const out = []; for (const o of f.group.children) if (o.isSprite && o.userData.pri) out.push(o); return out; };
+  function occluders(f) {
+    const out = [];
+    f.group.traverse((o) => {
+      if (!o.isMesh || !o.visible) return;
+      const ms = [].concat(o.material ?? []);
+      if (ms.some((m) => m.visible === false || m.transparent)) return; // glass, hit proxies, faded figures
+      out.push(o);
+    });
+    return out;
+  }
+  // Sight line camera → label. Returns the hit distance when something opaque of the floor stands in front of the label.
+  function blockedAt(list, pos) {
+    ldir.copy(pos).sub(lcam); const dist = ldir.length(); ldir.normalize();
+    lray.set(lcam, ldir); lray.far = dist;
+    const hit = lray.intersectObjects(list, false)[0];
+    return hit && hit.distance < dist - 0.05 ? hit.distance : 0;
+  }
+  function arrange() {
+    const f = floors[nav.current];
+    if (!f || nav.current === 'ext' || fly) { arranged = { view: null, boxes: [], key: '' }; return; }
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    camera.updateMatrixWorld(); camera.updateProjectionMatrix(); f.group.updateMatrixWorld(true);
+    const sprites = floorLabels(f);
+    lcam.setFromMatrixPosition(camera.matrixWorld);
+    const key = `${nav.current}|${w}x${h}|${camera.matrixWorld.elements.map((x) => x.toFixed(3)).join()}|${sprites.length}|${JSON.stringify(layout)}`;
+    const moved = sprites.some((s) => !s.userData.applied || !s.position.equals(s.userData.applied));
+    if (key === arranged.key && !moved) return;
+    const bounds = layout.bounds ?? { x0: 0, y0: 0, x1: w, y1: h };
+    const occ = occluders(f), ppu = (h / 2) / Math.tan((camera.fov * Math.PI) / 360); // px per metre at distance 1
+    const items = [];
+    for (const s of sprites) {
+      const u = s.userData;
+      if (!u.scale0) { u.scale0 = s.scale.clone(); s.material.depthTest = false; s.renderOrder = 10; }
+      if (!u.applied || !s.position.equals(u.applied)) u.anchor = s.position.clone(); // moved by the asset code → new anchor
+      s.scale.copy(u.scale0); s.position.copy(u.anchor); s.center.set(0.5, 0.5); s.updateMatrixWorld(true);
+      // 1) a wall between the camera and the label → same screen spot, but on the near side of the wall
+      const dist0 = lv.setFromMatrixPosition(s.matrixWorld).distanceTo(lcam);
+      const hitD = blockedAt(occ, lv.copy(s.position).applyMatrix4(f.group.matrixWorld));
+      u.blocked = false;
+      if (hitD > 0.5) {
+        const k = Math.max(hitD - 0.15, 0.3) / dist0;
+        lv.setFromMatrixPosition(s.matrixWorld); lv.lerpVectors(lcam, lv, k); f.group.worldToLocal(lv);
+        s.position.copy(lv); s.scale.copy(u.scale0).multiplyScalar(k); s.updateMatrixWorld(true);
+        u.blocked = true;
+      }
+      u.applied = s.position.clone();
+      lv.setFromMatrixPosition(s.matrixWorld);
+      const d = lv.distanceTo(lcam), wp = lv.clone().project(camera);
+      items.push({ s, id: u.text, pri: u.pri === 2 ? PRI.room : PRI.other, behind: wp.z > 1,
+        x: (wp.x * 0.5 + 0.5) * w, y: (-wp.y * 0.5 + 0.5) * h, w: (s.scale.x * ppu) / d, h: (s.scale.y * ppu) / d });
+    }
+    const fixed = layout.fixed.map((b, i) => ({ id: `#fixed${i}`, ...b, pri: PRI.status, fixed: true }));
+    const placed = avoidOverlap([...fixed, ...items.filter((i) => !i.behind)], { bounds });
+    for (const it of items) {
+      const p = placed.find((q) => q.id === it.id);
+      if (it.behind || !p) { it.s.visible = false; continue; }
+      it.s.visible = true;
+      it.s.center.set(0.5 - p.dx / it.w, 0.5 + p.dy / it.h);
+      it.box = { x: p.x, y: p.y, w: it.w, h: it.h };
+    }
+    arranged = { view: nav.current, key, boxes: items.filter((i) => i.box).map((i) => ({ text: i.id, pri: i.pri, blocked: i.s.userData.blocked, ...i.box })) };
+  }
+  // RN-OFFICE-006 check hook: every visible 3D label of the current floor on the screen, and whether a wall is between it
+  // and the camera (same opaque objects of the scene the arranger uses).
+  function labelBoxes() {
+    const f = floors[nav.current];
+    if (!f || nav.current === 'ext') return [];
+    arrange();
+    const occ = occluders(f);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    return floorLabels(f).filter((s) => s.visible).map((s) => {
+      s.updateMatrixWorld(true);
+      lv.setFromMatrixPosition(s.matrixWorld);
+      const b = arranged.boxes.find((x) => x.text === s.userData.text);
+      return { text: s.userData.text, pri: s.userData.pri, box: b ? { x: b.x, y: b.y, w: b.w, h: b.h } : null, occluded: blockedAt(occ, lv) > 0, canvas: { w, h } };
+    });
+  }
+  function setLayout(l) { layout = { bounds: l.bounds ?? null, fixed: l.fixed ?? [] }; }
 
   const v = new THREE.Vector3();
   function anchors() {
@@ -375,5 +463,5 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     slotAssets.set(slot, obj);
     for (const f of Object.values(floors)) mountAssets(f);
   }
-  return { update, focus: goTo, anchors, footprint, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
+  return { update, focus: goTo, anchors, footprint, labelBoxes, setLayout, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
 }

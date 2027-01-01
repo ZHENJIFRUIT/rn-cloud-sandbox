@@ -63,6 +63,27 @@ const tapSeat = (seat) => `(() => { const p = window.__rn101.anchors()['${seat}'
   for (const t of ['pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, bubbles: true, pointerId: 1, isPrimary: true }));
   return !document.getElementById('sheet').hidden ? document.querySelector('#sheet h2')?.textContent : null; })()`;
 
+// RN-OFFICE-006: every visible label of the current floor (3D labels projected to the screen, the screen floor title and the
+// status boxes) must be whole inside the free part of the screen (under the banner, above the floor buttons), not behind a
+// wall (sight line from the camera through the scene's own opaque objects), and overlap no other label by more than 20 %.
+const labelProbe = `(() => { const r = (el) => { const b = el.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, w: b.width, h: b.height }; };
+  const title = document.getElementById('floortitle');
+  const dom = [];
+  if (!title.hidden) dom.push({ text: title.textContent, kind: 'title', ...r(title) });
+  for (const d of document.querySelectorAll('#labels .lab')) if (d.style.display !== 'none' && !document.body.classList.contains('lab-off')) dom.push({ text: d.textContent, kind: 'status', ...r(d) });
+  return { dom, three: __rn101.labelBoxes(), title: title.hidden ? '' : title.textContent,
+    bounds: { y0: document.getElementById('bar').getBoundingClientRect().bottom, y1: document.getElementById('views').getBoundingClientRect().top, x1: innerWidth } }; })()`;
+const ratio = (a, b) => { const ox = Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2), oy = Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2); return ox <= 0 || oy <= 0 ? 0 : (ox * oy) / Math.min(a.w * a.h, b.w * b.h); };
+function labelCheck(name, p, view, expectTitle) {
+  const all = [...p.dom.map((d) => ({ text: d.text, ...d })), ...p.three.filter((t) => t.box).map((t) => ({ text: t.text, ...t.box }))];
+  const outside = all.filter((b) => b.x - b.w / 2 < -0.5 || b.x + b.w / 2 > p.bounds.x1 + 0.5 || b.y - b.h / 2 < p.bounds.y0 - 2.5 || b.y + b.h / 2 > p.bounds.y1 + 2.5).map((b) => b.text);
+  const blocked = p.three.filter((t) => t.occluded).map((t) => t.text);
+  let worst = 0, pair = null;
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const o = ratio(all[i], all[j]); if (o > worst) { worst = o; pair = [all[i].text, all[j].text]; } }
+  return { check: `${name} ${view} labels`, title: p.title, labels: all.length, three: p.three.length, outside, blocked, worstOverlap: Math.round(worst * 1000) / 1000, pair, ok: p.title === expectTitle && outside.length === 0 && blocked.length === 0 && worst <= 0.2 && p.three.length >= 1 };
+}
+const TITLES = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F 董事長辦公室' };
+
 const devices = [
   { name: 'iphone', width: 390, height: 844, dsf: 3, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
   { name: 'desktop', width: 1280, height: 800, dsf: 2, mobile: false, ua: null },
@@ -76,6 +97,7 @@ for (const d of devices) {
   await ready();
   const ext = await evalJs(probe);
   await shot(`${d.name}-exterior`);
+  results.push({ check: `${d.name} exterior shows no floor title`, ok: (await evalJs(`document.getElementById('floortitle').hidden`)) === true });
   results.push({ check: `${d.name} exterior default`, view: await evalJs('__rn101.stats().view'), tier: await evalJs('__rn101.stats().tier'), ok: (await evalJs('__rn101.stats().view')) === 'ext' && ext.minButton >= 44 });
   await evalJs(`__rn101.focus('2F')`); await sleep(1200);
   const r = await evalJs(probe);
@@ -91,6 +113,7 @@ for (const d of devices) {
   // RN-OFFICE-004: the MAYA models are loaded (verified), the figures wear the facade bodies, no fallback note is shown.
   const a2 = await evalJs('(() => { const s = __rn101.stats(); return { assets: s.assets, floorAsset: s.floorAsset, dressed: s.figuresDressed, note: !document.getElementById("assetnote").hidden }; })()');
   results.push({ check: `${d.name} 2F uses the MAYA floor and figures`, ...a2, ok: a2.assets.failed.length === 0 && a2.floorAsset['2F'] === true && a2.floorAsset.ext === true && a2.dressed === 6 && !a2.note });
+  results.push(labelCheck(d.name, await evalJs(labelProbe), '2F', TITLES['2F']));
   const picked = await evalJs(tapSeat('CLAUDE'));
   await sleep(300); await shot(`${d.name}-sheet`);
   results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
@@ -101,6 +124,7 @@ for (const d of devices) {
     // RN-OFFICE-005: on the phone the current floor's box must take ≥ 60 % of the screen width and ≥ 50 % of its height, uncropped.
     if (d.mobile) results.push({ check: `${d.name} ${v} fills the portrait screen`, ...fp, ok: !!fp && fp.rotated && fp.wShare >= 0.6 && fp.hShare >= 0.5 && fp.inside });
     else results.push({ check: `${d.name} ${v} landscape camera unchanged`, ...fp, ok: !!fp && !fp.rotated });
+    await sleep(400); results.push(labelCheck(d.name, await evalJs(labelProbe), v, TITLES[v]));
     const st = await evalJs('__rn101.stats()');
     results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, sceneCalls: st.sceneCalls, asset: st.floorAsset[v], ok: st.view === v && st.sceneTriangles <= 60000 && st.sceneCalls <= 150 && st.floorAsset[v] === true });
   }

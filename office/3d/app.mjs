@@ -8,6 +8,7 @@ import { project, assertPublicSafe, collectionHealth, SCHEMA } from '../app/lib/
 import { collect } from '../app/lib/github.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
+import { floorTitle } from './lib/labels.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const SIM = new URLSearchParams(location.search).get('sim') === '1';
@@ -51,7 +52,7 @@ try {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
   throw e;
 }
-window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v) };
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v), labelBoxes: () => office.labelBoxes() };
 
 // Bottom buttons: 外觀 / 1F / 2F / 3F (keys 1–4). Labels show only on 2F, where the figures are.
 $('views').innerHTML = VIEW_IDS.map((id, i) => `<button type="button" data-v="${id}" aria-keyshortcuts="${i + 1}" aria-pressed="${id === 'ext'}">${esc(VIEW_LABEL[id])}</button>`).join('');
@@ -60,6 +61,13 @@ function goView(id) {
   for (const b of $('views').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === id));
   $('sheet').hidden = true; openSeat = null;
   document.body.classList.toggle('lab-off', id !== '2F');
+  showTitle(id);
+}
+// RN-OFFICE-006: the floor title follows the current view; the exterior shows none. It sits just under the banner.
+function showTitle(id) {
+  const t = $('floortitle'), txt = floorTitle(id);
+  t.textContent = txt; t.hidden = !txt;
+  t.style.top = `${Math.round($('bar').getBoundingClientRect().bottom + 6)}px`;
 }
 $('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) goView(b.dataset.v); });
 addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const v = KEY_TO_VIEW[e.key]; if (v) goView(v); });
@@ -82,11 +90,13 @@ function drawLabels() {
 const fullW = {};
 function placeLabels() {
   requestAnimationFrame(placeLabels);
-  if (!model || document.hidden) return;
+  if (document.hidden) return;
+  if (!model) { feedLayout(); return; }
   const a = office.anchors(); // empty unless 2F is the current view
   // Full status boxes when they fit; when any two would overlap (zoomed out, narrow phone) every box shrinks to
   // name + colour, and the full text comes back on zoom-in or in the tap sheet.
   const boxes = Object.keys(labels).filter((k) => a[k]?.visible).map((k) => ({ x: a[k].x, y: a[k].y, w: fullW[k] ?? 120 }));
+  feedLayout(a);
   const overlap = boxes.some((p, i) => boxes.some((q, j) => j > i && Math.abs(p.x - q.x) < (p.w + q.w) / 2 + 4 && Math.abs(p.y - q.y) < 24));
   document.body.classList.toggle('compact', overlap);
   for (const [seat, d] of Object.entries(labels)) {
@@ -96,6 +106,15 @@ function placeLabels() {
   }
 }
 requestAnimationFrame(placeLabels);
+// The 3D labels keep clear of the banner, the floor buttons, the floor title and the status boxes (which have the top priority).
+function feedLayout() {
+  const rect = (el) => { const r = el.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, w: r.width, h: r.height }; };
+  const fixed = [];
+  if (!$('floortitle').hidden) fixed.push(rect($('floortitle')));
+  if (!document.body.classList.contains('lab-off')) for (const d of Object.values(labels)) if (d.style.display !== 'none' && d.offsetWidth) fixed.push(rect(d));
+  office.setLayout({ bounds: { x0: 0, y0: $('bar').getBoundingClientRect().bottom + 2, x1: innerWidth, y1: $('views').getBoundingClientRect().top - 2 }, fixed });
+}
+addEventListener('resize', () => showTitle(office.stats().view));
 
 let openSeat = null;
 function showSheet(seat) {
