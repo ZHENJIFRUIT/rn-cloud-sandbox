@@ -193,6 +193,17 @@ export function encodePng(width, height, raw) {
     chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
+function clipsExact(glb) {
+  const b = Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength); const jl = b.readUInt32LE(12);
+  const j = JSON.parse(b.subarray(20, 20 + jl).toString('utf8')); const bin = 28 + jl;
+  for (const a of j.animations ?? []) for (const s of a.samplers) {
+    const acc = j.accessors[s.input]; const bv = j.bufferViews[acc.bufferView];
+    const t = new Float32Array(b.buffer.slice(b.byteOffset + bin + (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0), b.byteOffset + bin + (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0) + acc.count * 4));
+    for (let i = 1; i < t.length; i++) if (!(t[i] > t[i - 1])) return false;
+  }
+  return true;
+}
+
 // Structural check of a GLB, independent of the byte comparison: embedded binary buffer only, no URI, image,
 // texture, sampler, extension, camera, light or skin.
 const GLB_KEYS = ['asset', 'scene', 'scenes', 'nodes', 'meshes', 'materials', 'accessors', 'bufferViews', 'buffers', 'animations'];
@@ -230,6 +241,8 @@ export async function renderScene(sceneBytes) {
     png = rasterize(scene, v.spec, PREVIEW, deadline);
   } catch (e) { return { ok: false, errs: [e.message === 'RENDER_TIME_LIMIT' ? e.message : 'RENDER_FAILED'] }; }
   if (Date.now() > deadline) return { ok: false, errs: ['RENDER_TIME_LIMIT'] };
+  // glTF animation inputs are float32 and must strictly increase, including subdivided rotation keys.
+  if (!clipsExact(glb)) return { ok: false, errs: ['ANIMATION_TIMES_NOT_REPRESENTABLE'] };
   const gi = inspectGlb(glb);
   if (!gi.ok) return { ok: false, errs: [gi.reason] };
   if (png.length > RENDER_LIMITS.pngBytes) return { ok: false, errs: ['PNG_TOO_BIG'] };

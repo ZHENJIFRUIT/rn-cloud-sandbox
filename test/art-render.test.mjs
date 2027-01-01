@@ -268,3 +268,27 @@ test('hostile keyframe values are refused through the normal result, never throw
     assert.equal(validateScene(JSON.stringify(m)).ok, false, JSON.stringify(times));
   }
 });
+
+test('keyframe times stay strictly increasing in float32; XML-only whitespace in SVG markup', async () => {
+  const s = JSON.parse(SCENE);
+  s.animations[0].tracks[1].times = [0, 1, 1.00000001, 2]; s.animations[0].tracks[1].values = [[1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]];
+  assert.equal(validateScene(JSON.stringify(s)).ok, false, 'sub-0.01 s gap refused');
+  const spin = JSON.parse(SCENE);
+  spin.animations = [{ name: 'spin', duration: 0.2, tracks: [{ target: 'fig-body', property: 'rotation', times: [0, 0.1, 0.2], values: [[0, 0, 0], [0, 720, 0], [0, 0, 0]] }] }];
+  const r = await renderScene(JSON.stringify(spin));
+  assert.equal(r.ok, true, JSON.stringify(r.errs));
+  const gb = Buffer.from(r.files['scene.glb']); const gj = JSON.parse(gb.subarray(20, 20 + gb.readUInt32LE(12)).toString());
+  const acc = gj.accessors[gj.animations[0].samplers[0].input]; const bv = gj.bufferViews[acc.bufferView];
+  const off = 28 + gb.readUInt32LE(12) + (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+  const times = new Float32Array(gb.buffer.slice(gb.byteOffset + off, gb.byteOffset + off + acc.count * 4));
+  assert.equal(times.length, 17);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] > times[i - 1], `t${i}`);
+  for (const ch of ['\u00a0', '\u2003', '\u3000', '\u000b']) {
+    assert.equal(validateSvg(`${ok}<rect${ch}width="8" height="8"/></svg>`).ok, false, `separator ${ch.charCodeAt(0)}`);
+    assert.equal(validateSvg(`${ok}<g></g${ch}></svg>`).ok, false, `end tag ${ch.charCodeAt(0)}`);
+    assert.equal(validateSvg(`${ok}<rect width${ch}="8"/></svg>`).ok, false, `assign ${ch.charCodeAt(0)}`);
+    assert.equal(validateSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0${ch}0 10 10"></svg>`).ok, false, `viewBox ${ch.charCodeAt(0)}`);
+  }
+  assert.equal(validateSvg(`${ok}<text x="1" y="1">RN\u00a0101</text></svg>`).ok, true, 'NBSP inside text content is fine');
+  assert.equal(validateSvg(`${ok}\u00a0</svg>`).ok, false, 'NBSP is text, not whitespace, outside text elements');
+});

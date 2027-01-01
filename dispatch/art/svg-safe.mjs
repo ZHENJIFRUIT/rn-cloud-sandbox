@@ -14,16 +14,18 @@ const NUM = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 const LEN = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?(px|%)?$/;
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const RGB = /^rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/;
+const RGB = /^rgba?\([\x20\t\r\n]*\d{1,3}%?[\x20\t\r\n]*,[\x20\t\r\n]*\d{1,3}%?[\x20\t\r\n]*,[\x20\t\r\n]*\d{1,3}%?[\x20\t\r\n]*(,[\x20\t\r\n]*(0|1|0?\.\d+)[\x20\t\r\n]*)?\)$/;
 const NAMED = new Set(['black', 'white', 'gray', 'grey', 'red', 'green', 'blue', 'yellow', 'orange', 'purple',
   'pink', 'brown', 'transparent', 'currentColor']);
 const LOCAL_URL = /^url\(#([A-Za-z][A-Za-z0-9_-]{0,63})\)$/;
-const NUM_LIST = /^[0-9eE.,+\-\s]*$/;
-const PATH_D = /^[MmZzLlHhVvCcSsQqTtAa0-9eE.,+\-\s]*$/;
-const TRANSFORM = /^\s*((matrix|translate|scale|rotate|skewX|skewY)\s*\([0-9eE.,+\-\s]*\)[\s,]*)*$/;
+const NUM_LIST = /^[0-9eE.,+\-\x20\t\r\n]*$/;
+const PATH_D = /^[MmZzLlHhVvCcSsQqTtAa0-9eE.,+\-\x20\t\r\n]*$/;
+const TRANSFORM = /^[\x20\t\r\n]*((matrix|translate|scale|rotate|skewX|skewY)[\x20\t\r\n]*\([0-9eE.,+\-\x20\t\r\n]*\)[\x20\t\r\n,]*)*$/;
 const FONT = /^[A-Za-z0-9 ,'-]{1,80}$/;
 const LABEL = /^[^<>&"'\u0000-\u001f]{0,200}$/u;
 
+// XML whitespace is exactly space, tab, CR and LF (not NBSP or other Unicode spaces that JS \s accepts).
+const xtrim = (v) => v.replace(/^[\x20\t\r\n]+|[\x20\t\r\n]+$/g, '');
 const color = (v) => HEX.test(v) || RGB.test(v) || NAMED.has(v);
 const paint = (v) => v === 'none' || color(v) || LOCAL_URL.test(v);
 const oneOf = (...xs) => (v) => xs.includes(v);
@@ -45,7 +47,7 @@ const A = {
   'dominant-baseline': oneOf('auto', 'middle', 'central', 'hanging', 'alphabetic'),
   gradientUnits: oneOf('userSpaceOnUse', 'objectBoundingBox'), clipPathUnits: oneOf('userSpaceOnUse', 'objectBoundingBox'),
   spreadMethod: oneOf('pad', 'reflect', 'repeat'),
-  viewBox: (v) => v.trim().split(/[\s,]+/).length === 4 && v.trim().split(/[\s,]+/).every((n) => NUM.test(n)),
+  viewBox: (v) => xtrim(v).split(/[\x20\t\r\n,]+/).length === 4 && xtrim(v).split(/[\x20\t\r\n,]+/).every((n) => NUM.test(n)),
   preserveAspectRatio: re(/^(none|x(Min|Mid|Max)Y(Min|Mid|Max))( (meet|slice))?$/),
   xmlns: (v) => v === SVG_NS, version: oneOf('1.1'), role: oneOf('img'), 'aria-label': re(LABEL),
 };
@@ -88,16 +90,16 @@ function validateSvgInner(input) {
   try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { fail('NOT_UTF8'); return result(); }
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufeff\u202a-\u202e\u2066-\u2069]/.test(s)) { fail('CONTROL_CHAR'); return result(); }
   if (s.includes('<!')) fail('DTD_COMMENT_OR_CDATA');
-  const prolog = /^<\?xml version="1\.0" encoding="UTF-8"\?>\s*/.exec(s);
+  const prolog = /^<\?xml version="1\.0" encoding="UTF-8"\?>[\x20\t\r\n]*/.exec(s);
   let i = prolog ? prolog[0].length : 0;
-  while (/\s/.test(s[i] ?? '')) i++;
+  while (/[\x20\t\r\n]/.test(s[i] ?? '')) i++;
   if (s.indexOf('<?', i) >= 0) fail('PROCESSING_INSTRUCTION');
   if (errs.length) return result();
   const stack = []; const ids = new Set(); const refs = new Set(); let elements = 0; let roots = 0; let root = null;
   while (i < s.length && errs.length === 0) {
     if (s[i] !== '<') {
       const j = s.indexOf('<', i); const text = s.slice(i, j < 0 ? s.length : j); i = j < 0 ? s.length : j;
-      if (!text.trim()) continue;
+      if (!xtrim(text)) continue;
       const top = stack.at(-1);
       if (!top || !E[top].t) fail(`TEXT_OUTSIDE_TEXT_ELEMENT:${top ?? 'root'}`);
       else if (text.length > SVG_LIMITS.text) fail('TEXT_TOO_LONG');
@@ -105,7 +107,7 @@ function validateSvgInner(input) {
       continue;
     }
     if (s.startsWith('</', i)) {
-      const m = /^<\/([A-Za-z][A-Za-z0-9]*)\s*>/.exec(s.slice(i, i + 80));
+      const m = /^<\/([A-Za-z][A-Za-z0-9]*)[\x20\t\r\n]*>/.exec(s.slice(i, i + 80));
       if (!m || stack.at(-1) !== m[1]) { fail('BAD_END_TAG'); break; }
       stack.pop(); i += m[0].length;
       continue;
@@ -120,11 +122,11 @@ function validateSvgInner(input) {
     i += m[0].length;
     const attrs = {};
     for (;;) {
-      const ws = /^\s*/.exec(s.slice(i, i + 200))[0]; i += ws.length;
+      const ws = /^[\x20\t\r\n]*/.exec(s.slice(i, i + 200))[0]; i += ws.length;
       if (s.startsWith('/>', i)) { i += 2; break; }
       if (s[i] === '>') { i += 1; stack.push(name); break; }
       if (!ws) { fail('ATTRIBUTE_SPACING'); break; }
-      const an = /^([A-Za-z][A-Za-z0-9:_.-]*)\s*=\s*("([^"<]*)"|'([^'<]*)')/.exec(s.slice(i, i + SVG_LIMITS.value + 200));
+      const an = /^([A-Za-z][A-Za-z0-9:_.-]*)[\x20\t\r\n]*=[\x20\t\r\n]*("([^"<]*)"|'([^'<]*)')/.exec(s.slice(i, i + SVG_LIMITS.value + 200));
       if (!an) { fail('BAD_ATTRIBUTE'); break; }
       i += an[0].length;
       const key = an[1]; const value = an[3] ?? an[4];
@@ -140,7 +142,7 @@ function validateSvgInner(input) {
     if (errs.length) break;
     if (name === 'svg' && stack.length <= 1 && roots === 1 && elements === 1) {
       if (attrs.xmlns !== SVG_NS) fail('SVG_NAMESPACE_REQUIRED');
-      const vb = attrs.viewBox?.trim().split(/[\s,]+/).map(Number);
+      const vb = attrs.viewBox === undefined ? undefined : xtrim(attrs.viewBox).split(/[\x20\t\r\n,]+/).map(Number);
       if (!vb || !(vb[2] > 0 && vb[3] > 0 && vb[2] <= SVG_LIMITS.canvas && vb[3] <= SVG_LIMITS.canvas)) fail('VIEWBOX_REQUIRED_WITHIN_LIMITS');
       for (const k of ['width', 'height']) {
         if (attrs[k] !== undefined && !(NUM.test(attrs[k].replace(/px$/, '')) && +attrs[k].replace(/px$/, '') > 0 && +attrs[k].replace(/px$/, '') <= SVG_LIMITS.canvas)) fail(`CANVAS_${k.toUpperCase()}`);
@@ -149,7 +151,7 @@ function validateSvgInner(input) {
   }
   if (!errs.length) {
     if (stack.length || root !== 'svg') fail('UNCLOSED_OR_MISSING_ROOT');
-    if (s.slice(i).trim()) fail('CONTENT_AFTER_ROOT');
+    if (xtrim(s.slice(i))) fail('CONTENT_AFTER_ROOT');
     for (const r of refs) if (!ids.has(r)) fail(`DANGLING_REFERENCE:${r}`);
   }
   return result({ elements });

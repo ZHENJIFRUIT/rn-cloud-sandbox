@@ -9,6 +9,7 @@ export const SCENE_FORMAT = 'rn-art-scene/1';
 export const SCENE_LIMITS = {
   bytes: 200_000, objects: 300, materials: 32, clips: 8, tracks: 48, keys: 48, duration: 30,
   triangles: 60_000, coord: 50, size: 20, depth: 8,
+  keyGap: 0.01, // seconds between keys: far above float32 resolution at 30 s, even after rotation subdivision
 };
 export const SHAPES = {
   // shape → [size arity, triangles(segments)]
@@ -120,7 +121,7 @@ function validateSceneInner(input) {
         seen.add(`${t.target}.${t.property}`);
         const lim = { position: [-C, C], rotation: [-720, 720], scale: [0.01, 10] }[t.property];
         if (!Array.isArray(t.times) || t.times.length < 2 || t.times.length > SCENE_LIMITS.keys ||
-            !t.times.every((x, j) => finite(x, 0, c.duration) && (j === 0 || x > t.times[j - 1])) ||
+            !t.times.every((x, j) => finite(x, 0, c.duration) && (j === 0 || x - t.times[j - 1] >= SCENE_LIMITS.keyGap)) ||
             !Array.isArray(t.values) || t.values.length !== t.times.length ||
             !t.values.every((v) => vec(v, 3, lim[0], lim[1]))) return fail(`${tk}:KEYS`);
       });
