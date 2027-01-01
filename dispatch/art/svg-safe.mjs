@@ -74,6 +74,11 @@ const TEXT_REF = /&(?!(amp|lt|gt|quot|apos);)/;
 const BAD_VALUE = /(javascript|vbscript|data|https?|file|ftp)\s*:|expression\s*\(|@import|\\/i;
 
 export function validateSvg(input) {
+  // Fail closed: an unexpected exception is a refusal, never a crash of the caller.
+  try { return validateSvgInner(input); } catch { return { ok: false, errs: ['SVG_INVALID'] }; }
+}
+
+function validateSvgInner(input) {
   const errs = [];
   const fail = (e) => { if (errs.length < 20) errs.push(e); };
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(`${input}`, 'utf8');

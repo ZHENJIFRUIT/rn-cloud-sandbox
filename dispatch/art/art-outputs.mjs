@@ -13,6 +13,10 @@ export const ART_OUTPUT_LIMITS = { files: 8, svgFiles: 4, svgTotal: 800_000, sce
 const NAME = /^[a-z0-9][a-z0-9-]{0,40}\.(svg|md|json|glb|png)$/;
 
 export async function checkArtOutputs(files, eventId, kind) {
+  try { return await checkArtOutputsInner(files, eventId, kind); } catch { return { ok: false, errs: ['OUTPUT_CHECK_FAILED'] }; }
+}
+
+async function checkArtOutputsInner(files, eventId, kind) {
   if (!Object.hasOwn(RENDER_KINDS, kind)) return checkOutputs(files, eventId);
   const errs = [];
   if (!/^D-\d{8}-\d{3}$/.test(eventId ?? '')) return { ok: false, errs: ['BAD_EVENT_ID'] };

@@ -256,3 +256,15 @@ test('rotation keys keep full turns; malformed field types are refused without t
     assert.equal((await renderScene(JSON.stringify(m))).ok, false, JSON.stringify(bad));
   }
 });
+
+test('hostile keyframe values are refused through the normal result, never thrown', async () => {
+  const s = JSON.parse(SCENE);
+  s.animations[0].tracks[0].times = [0, { toString: null }];
+  s.animations[0].tracks[0].values = [[0, 0, 0], [0, 0, 1]];
+  assert.equal(validateScene(JSON.stringify(s)).ok, false);
+  assert.equal((await renderScene(JSON.stringify(s))).ok, false);
+  for (const times of [[0, '2'], [0, null], [0, [2]], [0, true]]) {
+    const m = JSON.parse(SCENE); m.animations[0].tracks[1].times = times; m.animations[0].tracks[1].values = [[1, 1, 1], [1, 1, 1]];
+    assert.equal(validateScene(JSON.stringify(m)).ok, false, JSON.stringify(times));
+  }
+});

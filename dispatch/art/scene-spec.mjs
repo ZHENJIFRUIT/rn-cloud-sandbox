@@ -41,6 +41,11 @@ export function estimateTriangles(o) {
 }
 
 export function validateScene(input) {
+  // Fail closed: any unexpected exception on hostile data is a refusal, never a crash of the caller.
+  try { return validateSceneInner(input); } catch { return { ok: false, errs: ['SCENE_INVALID'] }; }
+}
+
+function validateSceneInner(input) {
   const errs = [];
   const fail = (e) => { if (errs.length < 20) errs.push(e); };
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(`${input}`, 'utf8');
@@ -105,7 +110,8 @@ export function validateScene(input) {
           c.tracks.length > SCENE_LIMITS.tracks) return fail(at);
       names.add(c.name);
       // glTF stores keyframe times only: the declared duration must be the last keyframe of some track.
-      if (Math.max(...c.tracks.map((t) => (Array.isArray(t?.times) ? t.times.at(-1) : -1))) !== c.duration) return fail(`${at}:DURATION`);
+      const lasts = c.tracks.map((t) => (Array.isArray(t?.times) ? t.times.at(-1) : undefined));
+      if (!lasts.some((x) => typeof x === 'number' && x === c.duration)) return fail(`${at}:DURATION`);
       const seen = new Set();
       c.tracks.forEach((t, k) => {
         const tk = `${at}:TRACK:${k}`;
