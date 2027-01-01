@@ -104,3 +104,9 @@ test('CODEX round 2: arranged labels are not frustum-culled (their quad is moved
   const src = readFileSync(new URL('../office/3d/lib/scene.mjs', import.meta.url), 'utf8');
   assert.match(src, /s\.frustumCulled = false;/);
 });
+
+test('CODEX round 3: the floor title follows the banner height on every frame, not only on view changes', () => {
+  const src = readFileSync(new URL('../office/3d/app.mjs', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('function feedLayout()'));
+  assert.match(fn, /\$\('floortitle'\)\.style\.top = top;/);
+});

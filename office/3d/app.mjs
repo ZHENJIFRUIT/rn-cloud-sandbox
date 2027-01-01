@@ -110,6 +110,8 @@ requestAnimationFrame(placeLabels);
 function feedLayout() {
   const rect = (el) => { const r = el.getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, w: r.width, h: r.height }; };
   const fixed = [];
+  const top = `${Math.round($('bar').getBoundingClientRect().bottom + 6)}px`; // the banner can wrap after a data refresh
+  if ($('floortitle').style.top !== top) $('floortitle').style.top = top;
   if (!$('floortitle').hidden) fixed.push(rect($('floortitle')));
   if (!document.body.classList.contains('lab-off')) for (const d of Object.values(labels)) if (d.style.display !== 'none' && d.offsetWidth) fixed.push(rect(d));
   office.setLayout({ bounds: { x0: 0, y0: $('bar').getBoundingClientRect().bottom + 2, x1: innerWidth, y1: $('views').getBoundingClientRect().top - 2 }, fixed });
