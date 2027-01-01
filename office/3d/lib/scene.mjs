@@ -344,6 +344,18 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     }
     return out;
   }
+  // RN-OFFICE-005 check hook: the current floor's bounding box projected to the screen (shares of the screen width / height).
+  function footprint() {
+    const f = floors[nav.current];
+    if (!f || nav.current === 'ext') return null;
+    camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+    const bb = new THREE.Box3().setFromObject(f.group), p = new THREE.Vector3();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) {
+      p.set(x, y, z).project(camera); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    return { view: nav.current, wShare: (x1 - x0) / 2, hShare: (y1 - y0) / 2, inside: x0 >= -1 && x1 <= 1 && y0 >= -1 && y1 <= 1, aspect: camera.aspect, rotated: Math.abs(camera.position.x - controls.target.x) > Math.abs(camera.position.z - controls.target.z) };
+  }
   const stats = () => {
     const vs = visibleStats(scene);
     return {
@@ -362,5 +374,5 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     slotAssets.set(slot, obj);
     for (const f of Object.values(floors)) mountAssets(f);
   }
-  return { update, focus: goTo, anchors, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
+  return { update, focus: goTo, anchors, footprint, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
 }

@@ -80,6 +80,9 @@ for (const d of devices) {
   await evalJs(`__rn101.focus('2F')`); await sleep(1200);
   const r = await evalJs(probe);
   await shot(`${d.name}-2F`);
+  const fp2 = await evalJs('__rn101.footprint()');
+  if (d.mobile) results.push({ check: `${d.name} 2F fills the portrait screen`, ...fp2, ok: !!fp2 && fp2.rotated && fp2.wShare >= 0.6 && fp2.hShare >= 0.5 && fp2.inside });
+  else results.push({ check: `${d.name} 2F landscape camera unchanged`, ...fp2, ok: !!fp2 && !fp2.rotated });
   const real = /^(真實資料|無資料)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
   // The data source shown on screen must be the live read of the public repo (the snapshot file is absent by design).
   const sourceShown = r.banner.includes('瀏覽器即時讀取公開 GitHub');
@@ -94,6 +97,10 @@ for (const d of devices) {
   for (const v of ['3F', '1F']) {
     await evalJs(`document.querySelector('#views button[data-v="${v}"]').click()`);
     await sleep(1200); await shot(`${d.name}-${v}`);
+    const fp = await evalJs('__rn101.footprint()');
+    // RN-OFFICE-005: on the phone the current floor's box must take ≥ 60 % of the screen width and ≥ 50 % of its height, uncropped.
+    if (d.mobile) results.push({ check: `${d.name} ${v} fills the portrait screen`, ...fp, ok: !!fp && fp.rotated && fp.wShare >= 0.6 && fp.hShare >= 0.5 && fp.inside });
+    else results.push({ check: `${d.name} ${v} landscape camera unchanged`, ...fp, ok: !!fp && !fp.rotated });
     const st = await evalJs('__rn101.stats()');
     results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, sceneCalls: st.sceneCalls, asset: st.floorAsset[v], ok: st.view === v && st.sceneTriangles <= 60000 && st.sceneCalls <= 150 && st.floorAsset[v] === true });
   }

@@ -51,7 +51,7 @@ try {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
   throw e;
 }
-window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), model: () => model, focus: (v) => goView(v) };
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v) };
 
 // Bottom buttons: 外觀 / 1F / 2F / 3F (keys 1–4). Labels show only on 2F, where the figures are.
 $('views').innerHTML = VIEW_IDS.map((id, i) => `<button type="button" data-v="${id}" aria-keyshortcuts="${i + 1}" aria-pressed="${id === 'ext'}">${esc(VIEW_LABEL[id])}</button>`).join('');
