@@ -165,9 +165,42 @@ test('MAYA assets: manifest-listed, original, embedded-only glTF 2.0, pinned sha
     assert.equal(sha(b), a.sha256, a.file);
     assert.equal(b.toString('latin1', 0, 4), 'glTF'); assert.equal(b.readUInt32LE(4), 2); assert.equal(b.readUInt32LE(8), b.length);
     const jl = b.readUInt32LE(12); assert.equal(b.toString('latin1', 16, 20), 'JSON');
-    const json = b.subarray(20, 20 + jl).toString('utf8');
-    assert.doesNotMatch(json, /"uri"/, `${a.file}: embedded buffers only`);
-    assert.ok(Number.isInteger(a.triangles) && a.triangles <= 20_000, a.file);
+    const gltf = JSON.parse(b.subarray(20, 20 + jl).toString('utf8'));
+    const v = glbFacts(gltf);
+    assert.equal(v.uri, false, `${a.file}: embedded buffers only (decoded keys)`);
+    assert.equal(v.ok, true, `${a.file}: ${v.reason}`);
+    assert.equal(v.triangles, a.triangles, `${a.file}: manifest triangles must equal the GLB geometry`);
+    assert.ok(v.triangles <= 20_000, a.file);
   }
   assert.ok(total <= 4_000_000, 'all assets together at most 4 MB');
+});
+
+// Facts derived from the decoded glTF JSON, never from its text: any "uri" key at any depth (escaped spellings decode
+// to the same key), and the triangle count from primitives (TRIANGLES mode only; indexed or not).
+export function glbFacts(g) {
+  let uri = false;
+  const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') for (const [k, y] of Object.entries(x)) { if (k === 'uri') uri = true; walk(y); } };
+  walk(g);
+  const acc = Array.isArray(g.accessors) ? g.accessors : [];
+  const count = (i) => (Number.isInteger(i) && acc[i] && Number.isInteger(acc[i].count) && acc[i].count >= 0 ? acc[i].count : null);
+  let triangles = 0;
+  for (const m of Array.isArray(g.meshes) ? g.meshes : []) for (const p of Array.isArray(m?.primitives) ? m.primitives : []) {
+    if ((p.mode ?? 4) !== 4) return { ok: false, uri, reason: 'NON_TRIANGLE_MODE' };
+    const n = p.indices !== undefined ? count(p.indices) : count(p.attributes?.POSITION);
+    if (n === null || n % 3 !== 0) return { ok: false, uri, reason: 'BAD_PRIMITIVE' };
+    triangles += n / 3;
+  }
+  return { ok: true, uri, triangles };
+}
+
+test('glbFacts: decoded uri keys and real triangle counts (CODEX P2 x2)', () => {
+  const esc = JSON.parse('{"buffers":[{"u\\u0072i":"http://x/y.bin","byteLength":4}]}');
+  assert.equal(glbFacts(esc).uri, true);
+  assert.equal(glbFacts({ images: [{ uri: 'a.png' }] }).uri, true);
+  const big = { accessors: [{ count: 60_003 }, { count: 3 }], meshes: [{ primitives: [{ indices: 0, attributes: { POSITION: 1 } }] }] };
+  assert.equal(glbFacts(big).triangles, 20_001);
+  assert.equal(glbFacts({ accessors: [{ count: 9 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }] }).triangles, 3);
+  assert.equal(glbFacts({ accessors: [{ count: 4 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }] }).ok, false);
+  assert.equal(glbFacts({ accessors: [{ count: 6 }], meshes: [{ primitives: [{ mode: 5, attributes: { POSITION: 0 } }] }] }).ok, false);
+  assert.equal(glbFacts({ meshes: [{ primitives: [{ attributes: { POSITION: 7 } }] }] }).ok, false);
 });
