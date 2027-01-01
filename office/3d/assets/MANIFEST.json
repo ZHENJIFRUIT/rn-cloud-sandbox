@@ -1,5 +1,38 @@
 {
   "format": "rn101-assets/1",
   "note": "Only GLB files listed here may exist under office/3d/assets/. Each must be an original MAYA work rendered by the trusted RN-INFRA-013 renderer, with its private delivery branch, task id, sha256 and size recorded. Embedded buffers only; no external uri.",
-  "assets": []
+  "assets": [
+    {
+      "file": "facade-sign-staff.glb",
+      "taskId": "RN101-ART-008",
+      "source": "maya/D-20270101-014",
+      "sha256": "96e9d6e5e96fcfbc7b21f83700ecc8ac191b90db74a92d10c06175d63ddd93b7",
+      "bytes": 212152,
+      "triangles": 4602
+    },
+    {
+      "file": "lobby.glb",
+      "taskId": "RN101-ART-005",
+      "source": "maya/D-20270101-011",
+      "sha256": "a718b4403cdb54c47c0a99c7fbd8ffbad8099129b3ef30bc3384ec25c6534ddc",
+      "bytes": 132136,
+      "triangles": 2042
+    },
+    {
+      "file": "staff-floor.glb",
+      "taskId": "RN101-ART-007",
+      "source": "maya/D-20270101-013",
+      "sha256": "f6403a9aa6055ff754fa75f7e7d1d54c48c40597bb25d9df3bc51b5a86d1e4a1",
+      "bytes": 163092,
+      "triangles": 1720
+    },
+    {
+      "file": "chairman-office.glb",
+      "taskId": "RN101-ART-006",
+      "source": "maya/D-20270101-012",
+      "sha256": "855ff74fda51cd904843e6b6caa3308f93364b61178a5609c427b5746492ae3d",
+      "bytes": 120568,
+      "triangles": 1148
+    }
+  ]
 }
