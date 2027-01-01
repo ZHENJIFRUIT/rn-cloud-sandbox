@@ -10,7 +10,7 @@
     "visual-assets"
   ],
   "dailyTasks": 4,
-  "revoked": false,
+  "revoked": true,
   "mode": "standing",
   "generation": "b8d25d9ad7d9fa11173f8d605ee80482"
 }
