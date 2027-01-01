@@ -82,7 +82,7 @@ test('claim → work-check → done binds grant generation, session and work bra
   assert.equal(cl.ok, true, JSON.stringify(cl));
   assert.equal(cl.ledger.entries[0].base, 'rn-pilot/dispatch-001');
   const w = authorizeClaim(cl.ledger, c.id, 'CLAUDE', now, grant, session);
-  assert.equal(w.ok, true); assert.equal(w.workBranch, workBranch('D-20270102-001')); assert.equal(w.workBranch, 'rn-pilot/claude/D-20270102-001');
+  assert.equal(w.ok, true); assert.equal(w.workBranch, workBranch('D-20270102-001')); assert.equal(w.workBranch, 'rn-pilot/claude-D-20270102-001');
   assert.equal(authorizeClaim(cl.ledger, c.id, 'CLAUDE', now, grant, 'other_session').reason, 'CLAIM_SESSION_MISMATCH');
   for (const g of [{ ...grant, revoked: true }, { ...grant, generation: 'd'.repeat(32) }, { ...grant, kinds: ['ack-smoke'] }, { ...grant, dailyTasks: 3 }]) {
     assert.notEqual(authorizeClaim(cl.ledger, c.id, "CLAUDE", now, g, session).ok, true, JSON.stringify(g));
@@ -150,4 +150,11 @@ test('every whitelisted dev task family parses end-to-end; other families are re
   }
   for (const taskId of ['RN-3D-001', 'RN101-3D-001', 'RN-SELECT-SAFETY-001', 'RN101-ART-001'])
     assert.equal(prepareDutyDispatch({ ...pre, taskId }).ok, false, taskId);
+});
+
+test('work branch is one level under rn-pilot/ (repo ruleset only-rn-pilot-branches does not match rn-pilot/a/b)', () => {
+  const b = workBranch('D-20270101-003');
+  assert.equal(b, 'rn-pilot/claude-D-20270101-003');
+  assert.match(b, /^rn-pilot\/[^/]+$/);
+  assert.equal(devBaseOk(b), false); // CLAUDE's own output can never be chosen as a PR base
 });
