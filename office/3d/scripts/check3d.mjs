@@ -38,7 +38,8 @@ sock.addEventListener('message', (m) => {
   if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails?.exception?.description ?? d.params.exceptionDetails?.text);
   if (d.method === 'Network.responseReceived') {
     const { status, url } = d.params.response;
-    if (url.startsWith('https://api.github.com/')) apiSeen.push(status);
+    // CORS preflights (OPTIONS → 204, resource type 'Preflight') are not reads: only the GET answers are counted.
+    if (url.startsWith('https://api.github.com/') && d.params.type !== 'Preflight') apiSeen.push(status);
     if (status === 404 && KNOWN_404.test(url)) known404.push(url);
     else if (status >= 400) errors.push(`HTTP ${status} ${url}`);
   }

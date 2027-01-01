@@ -167,4 +167,5 @@ test('page wiring: both pages pass the etagStore, reuse within 5 min, refresh fo
   assert.match(read('office/app/sw.js'), /lib\/etagstore\.mjs/);
   // the cache only ever sees raw GitHub responses and projected snapshots: nothing token-like is written
   assert.ok(!/token|authorization/i.test(read('office/app/lib/etagstore.mjs') + read('office/app/lib/reuse.mjs')));
+  assert.match(read('office/3d/scripts/check3d.mjs'), /d\.params\.type !== 'Preflight'/, 'CORS preflights are not counted as reads');
 });
