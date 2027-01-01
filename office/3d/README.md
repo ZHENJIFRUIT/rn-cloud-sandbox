@@ -3,9 +3,12 @@
 唯讀、隔離分支 `rn-pilot/office-3d-001`。**未部署。** 不寫入任何地方、不動 STOP、不需要 token。
 
 ## 內容
-- 1F 樓層：NOVA 指揮台（中央）、五個員工工位（CLAUDE、CODEX、MAYA、DOT、MUSE）、RIVER 辦公室、會議室、電梯（1F，2F–3F 預留）。
+- RN-OFFICE-003：三層樓 RN 101 總部。預設「外觀」（入口雨遮、玻璃帷幕、約 6 公尺高的招牌位置）；1F 接待大廳（櫃台、等候區、電梯廳）；2F AI 員工辦公區（NOVA 指揮台、五個工位、會議室，六位人物移到此層）；3F RIVER 董事長辦公室（真人，不畫人物）。底部按鈕「外觀／1F／2F／3F」，鍵盤 1–4，切換播放電梯門開關、鏡頭 0.8 秒內平滑移動。
+- 每層在第一次進入才建立；離開的樓層隱藏，超過兩次切換沒回去就 dispose（`lib/floors.mjs`）。
+- 效能分級（`lib/tier.mjs`）：依 hardwareConcurrency、deviceMemory、螢幕寬度、觸控選 low／high；`?tier=low|high` 強制；連續 3 秒平均 FPS < 30 自動降 low。low＝像素比 ≤1、無 antialias、圓形段數減半；high＝像素比 ≤1.5；兩級都無陰影。靜態家具合併成單一網格，各層 ≤ 60 個 draw call、約 0.3–7.6k 三角形（測試上限 60,000／150）。
+- MAYA GLB 介面預留：`mountAsset(slot, object3D)`，插槽見 `lib/build.mjs` 的 `ASSET_SLOTS`；沒有資產時用內建幾何，此任務不載入任何檔案。
 - 六位原創角色（程式內以基本幾何建成，每人一個識別配件），頭上狀態框，點人物看工作／STOP／授權／最後活動與 GitHub 證據連結。
-- 操作：單指旋轉、雙指縮放與移動；底部按鈕飛到各區。
+- 操作：單指旋轉、雙指縮放與移動（距離與角度受限，鏡頭不會穿出地板）。
 
 ## 資料與規則（`lib/model.mjs`，測試 `test/office3d.test.mjs`）
 - 資料＝RN OWNER CENTER 快照（`office/collect.mjs` 產生，`project()` 投影，已過 `assertPublicSafe`）；沒有快照時由瀏覽器唯讀讀取公開 GitHub。
@@ -17,7 +20,7 @@
 - 證據連結只接受本公開 repo 的 GitHub 網址。
 
 ## 效能（iPhone／Intel 8GB Mac）
-無陰影、Lambert 材質、像素比 ≤1.5、≤30fps、分頁隱藏時停止繪製、約 150 draw calls／7.8k 三角形。
+見上方效能分級；Lambert 材質、分頁隱藏時停止繪製。
 手機直向自動拉遠鏡頭；狀態框重疊時縮成「名稱＋顏色」，拉近或點人物看完整內容。
 
 ## 本機預覽
@@ -33,4 +36,6 @@ node office/3d/scripts/check3d.mjs /tmp/rn101-shots    # 模擬 iPhone 390×844 
 - 測試網址：未部署（需 Owner／NOVA 核准部署方式，沿用 RN-OFFICE-002 的 B/C 提案）。
 - MUSE、DOT 無可驗證通道 → 未知；CODEX 審查事件尚未進入快照（目前只有派工交接）。
 - 角色外觀目前為占位原創幾何，待 MAYA 角色規格、DOT 開源資產研究後替換（須先登錄 ASSETS.md）。
-- 2F–3F、租戶隔離（MUSE 研究）未開始。
+- 租戶隔離（MUSE 研究）未開始。
+- 執行中降到 low 時 antialias 無法在既有 WebGL context 關閉（瀏覽器限制），其餘（像素比、段數）會生效。
+- 真機（iPhone／Intel MacBook Air）效能未驗證；3 秒 FPS 降級閾值需實機調校。

@@ -6,7 +6,7 @@
 | OrbitControls (three.js addon, r171) | same package, `examples/jsm/controls/OrbitControls.js` | MIT (same) | `office/3d/vendor/three/addons/controls/` | sha256 pinned |
 | GLTFLoader + BufferGeometryUtils (three.js addons, r171, unmodified) | same package, `examples/jsm/loaders/GLTFLoader.js`, `examples/jsm/utils/BufferGeometryUtils.js` | MIT (same) | `office/3d/vendor/three/addons/loaders/`, `.../utils/` | sha256 pinned |
 | MAYA GLB works (RN101-ART-NNN) | MAYA cloud seat, trusted RN-INFRA-013 renderer, private branch `maya/<eventId>` | original, this repository | `office/3d/assets/` | listed in `assets/MANIFEST.json` with sha256; embedded-only glTF 2.0; size caps (test) |
-| Office, furniture, elevator, six figures | written in code from primitive shapes (`lib/scene.mjs`) by CLAUDE | original, this repository | — | no model / texture / image / font / audio files allowed under `office/3d/` (test) |
+| Building exterior, three floors, furniture, elevator, six figures | written in code from primitive shapes (`lib/build.mjs`, `lib/scene.mjs`) by CLAUDE | original, this repository | — | no model / texture / image / font / audio files allowed under `office/3d/` (test) |
 | Text on signs | drawn at runtime with the device's system font (canvas) | no font file shipped | — | — |
 
 Not used: downloaded 3D models, textures, HDRIs, fonts, music, third-party characters, CDN scripts.

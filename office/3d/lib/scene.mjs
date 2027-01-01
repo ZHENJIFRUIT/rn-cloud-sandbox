@@ -1,37 +1,18 @@
-// RN 101 3D HQ — Three.js scene. Everything is built from primitive geometry in code: no downloaded models,
-// textures, fonts or images (asset list: office/3d/ASSETS.md). Tuned for iPhone and an 8 GB Intel Mac:
-// no shadows, Lambert materials, pixel ratio ≤ 1.5, ≤ 30 fps, rendering paused while the tab is hidden.
+// RN 101 3D HQ — Three.js scene (RN-OFFICE-003): exterior + three floors, built on demand. Everything is made from
+// primitive geometry in code: no downloaded models, textures, fonts or images (asset list: office/3d/ASSETS.md).
+// No shadows on any tier; the quality tier (lib/tier.mjs) sets pixel ratio, antialias and circle detail.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildFloor, disposeTree, visibleStats, TONE, GREY, PLACES } from './build.mjs';
+import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from './floors.mjs';
+import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
 
-const SEAT_COLOR = { NOVA: 0xe0a13a, CLAUDE: 0xd97757, CODEX: 0x3f7fd1, MAYA: 0xc9508f, DOT: 0x3aa58a, MUSE: 0x8b6cd6 };
-const TONE = { busy: 0x2f9e44, wait: 0xe8a317, ok: 0x5c7cfa, bad: 0xe03131, stop: 0xc92a2a, unknown: 0x9aa0a6 };
-const GREY = 0xb8bcc2;
-// Floor plan (metres). x → east, z → south. Seat desks face north (towards the NOVA command desk).
-export const PLACES = {
-  NOVA: { x: 0, z: 0.6, rot: 0 },
-  CLAUDE: { x: -6, z: -3.2, rot: 0 },
-  CODEX: { x: -2.5, z: -3.2, rot: 0 },
-  MAYA: { x: 2.5, z: -3.2, rot: 0 },
-  DOT: { x: 6, z: -3.2, rot: 0 },
-  MUSE: { x: 6, z: 1.2, rot: -Math.PI / 2 },
+export { PLACES, VIEW_IDS, VIEW_LABEL };
+// Camera presets per view, relative to the floor base height (exterior: ground).
+const PRESET = {
+  ext: { pos: [0, 9, 42], target: [0, 5, 0], maxDist: 80 },
+  floor: { pos: [0, 17, 15], target: [0, 0.8, 0], maxDist: 40 },
 };
-export const VIEWS = {
-  overview: { pos: [0, 17, 15], target: [0, 0, 0], label: '總覽' },
-  nova: { pos: [0, 4.5, 6.5], target: [0, 0.8, 0], label: 'NOVA 指揮台' },
-  desks: { pos: [0, 6, 3.5], target: [0, 0.8, -3.2], label: '員工工位' },
-  river: { pos: [-8.5, 6, 11], target: [-8.5, 0.8, 5.5], label: 'RIVER 辦公室' },
-  meeting: { pos: [8.5, 6, 11], target: [8.5, 0.8, 5.5], label: '會議室' },
-  elevator: { pos: [4.5, 4, -2], target: [10.2, 1.4, -6.4], label: '電梯' },
-};
-
-const mats = new Map();
-const mat = (color, opts = {}) => {
-  const k = `${color}|${JSON.stringify(opts)}`;
-  if (!mats.has(k)) mats.set(k, new THREE.MeshLambertMaterial({ color, ...opts }));
-  return mats.get(k);
-};
-const box = (w, h, d, color, opts) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, opts));
 
 function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255,0.92)', w = 512 } = {}) {
   const c = document.createElement('canvas');
@@ -48,185 +29,126 @@ function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255
   return s;
 }
 
-function glassRoom(x, z, w, d, name) {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-  const glass = mat(0x9fc6e6, { transparent: true, opacity: 0.22, depthWrite: false });
-  const frame = mat(0x6b7280);
-  const walls = [[0, -d / 2, w, 0.06], [-w / 2, 0, 0.06, d], [w / 2, 0, 0.06, d]];
-  for (const [wx, wz, ww, wd] of walls) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.4, wd), glass);
-    m.position.set(wx, 1.2, wz); g.add(m);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(ww, 0.08, wd + 0.02), frame);
-    top.position.set(wx, 2.4, wz); g.add(top);
-  }
-  const floor = box(w, 0.02, d, 0xe9e4da); floor.position.y = 0.01; g.add(floor);
-  const sign = textSprite(name, { size: 56 });
-  sign.position.set(0, 2.85, -d / 2); g.add(sign);
-  return g;
-}
-
-function desk(color, withScreen = true) {
-  const g = new THREE.Group();
-  const top = box(1.6, 0.06, 0.8, 0xd9c7a7); top.position.y = 0.74; g.add(top);
-  for (const [lx, lz] of [[-0.75, -0.35], [0.75, -0.35], [-0.75, 0.35], [0.75, 0.35]]) {
-    const leg = box(0.05, 0.74, 0.05, 0x55585e); leg.position.set(lx, 0.37, lz); g.add(leg);
-  }
-  const plate = box(0.5, 0.12, 0.03, color); plate.position.set(0, 0.83, 0.38); g.add(plate);
-  let screen = null;
-  if (withScreen) {
-    const mon = box(0.7, 0.42, 0.04, 0x2b2f36); mon.position.set(0, 1.08, -0.25); g.add(mon);
-    screen = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.36), new THREE.MeshBasicMaterial({ color: 0x1a1d22 }));
-    screen.position.set(0, 1.08, -0.228); g.add(screen);
-    const stand = box(0.06, 0.2, 0.06, 0x2b2f36); stand.position.set(0, 0.86, -0.25); g.add(stand);
-  }
-  const chair = new THREE.Group();
-  const seat = box(0.5, 0.08, 0.5, 0x3d4350); seat.position.y = 0.48; chair.add(seat);
-  const back = box(0.5, 0.55, 0.07, 0x3d4350); back.position.set(0, 0.8, 0.25); chair.add(back);
-  const post = box(0.06, 0.44, 0.06, 0x55585e); post.position.y = 0.22; chair.add(post);
-  chair.position.z = 0.75; g.add(chair);
-  return { group: g, screen };
-}
-
-// Original figure: capsule body, round head, one accessory per seat so they are told apart without a colour.
-function figure(seat) {
-  const color = SEAT_COLOR[seat];
-  const g = new THREE.Group();
-  const bodyMat = new THREE.MeshLambertMaterial({ color });
-  const headMat = new THREE.MeshLambertMaterial({ color: 0xf1d7c0 });
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.42, 4, 10), bodyMat);
-  body.position.y = 0.78; g.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), headMat);
-  head.position.y = 1.33; g.add(head);
-  const armGeo = new THREE.CapsuleGeometry(0.06, 0.3, 3, 6);
-  const armL = new THREE.Mesh(armGeo, bodyMat); armL.position.set(-0.27, 0.86, -0.12); armL.rotation.x = -1.1; g.add(armL);
-  const armR = new THREE.Mesh(armGeo, bodyMat); armR.position.set(0.27, 0.86, -0.12); armR.rotation.x = -1.1; g.add(armR);
-  const dark = mat(0x2b2f36);
-  const acc = {
-    NOVA: () => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.025, 6, 20, Math.PI), dark); m.position.y = 1.36; return m; },
-    CLAUDE: () => { const m = new THREE.Group(); for (const x of [-0.07, 0.07]) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 14), dark); r.position.set(x, 1.35, -0.18); m.add(r); } return m; },
-    CODEX: () => { const m = box(0.34, 0.08, 0.1, 0x1c7ed6); m.position.set(0, 1.36, -0.15); return m; },
-    MAYA: () => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.05, 6, 16), mat(0xffd43b)); m.rotation.x = Math.PI / 2; m.position.y = 1.12; return m; },
-    DOT: () => { const m = new THREE.Group(); const st = box(0.02, 0.18, 0.02, 0x2b2f36); st.position.y = 1.58; const b = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat(0x3aa58a)); b.position.y = 1.69; m.add(st, b); return m; },
-    MUSE: () => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), mat(0x5f3dc4)); m.position.set(0.03, 1.5, 0); m.rotation.z = 0.2; return m; },
-  }[seat]();
-  g.add(acc);
-  const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), new THREE.MeshBasicMaterial({ color: TONE.unknown }));
-  marker.position.y = 1.85; g.add(marker);
-  g.userData = { seat, body, head, armL, armR, marker, bodyMat, color };
-  return g;
-}
-
-export function createOffice(canvas, { onPick } = {}) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 1.5, powerPreference: 'low-power' });
-  renderer.setPixelRatio(dpr);
+export function createOffice(canvas, { onPick, search = location.search } = {}) {
+  const traits = {
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    deviceMemory: navigator.deviceMemory, // undefined on Safari/Firefox: then only the other traits count
+    screenWidth: Math.min(screen.width || innerWidth, innerWidth || screen.width),
+    touch: navigator.maxTouchPoints > 0 || 'ontouchstart' in window,
+  };
+  const pick = selectTier(traits, search);
+  let tier = pick.tier;
+  const governor = createFpsGovernor({ tier });
+  const dpr = window.devicePixelRatio || 1;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: TIERS[tier].antialias, powerPreference: 'low-power' });
+  renderer.setPixelRatio(pixelRatioFor(tier, dpr));
+  renderer.shadowMap.enabled = false;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xeef1f4);
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xb7a98f, 2.2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(6, 12, 8); scene.add(sun);
 
-  // Building shell: floor, outer walls on north and west so the camera can see in from the south-east.
-  const floor = box(26, 0.1, 18, 0xdcd6cb); floor.position.y = -0.05; scene.add(floor);
-  const wallN = box(26, 3, 0.2, 0xf8f9fa); wallN.position.set(0, 1.5, -9); scene.add(wallN);
-  const wallW = box(0.2, 3, 18, 0xf8f9fa); wallW.position.set(-13, 1.5, 0); scene.add(wallW);
-  const title = textSprite('RN 101｜1F AI 總部', { size: 60, w: 640 }); title.position.set(-3, 2.5, -8.5); scene.add(title);
-
-  // NOVA command desk: a curved console with a wall display behind it.
-  const cmd = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 0.8, 24, 1, true, Math.PI * 1.15, Math.PI * 0.7), mat(0x495057, { side: THREE.DoubleSide }));
-  ring.position.y = 0.4; cmd.add(ring);
-  const ctop = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.65, 24, 1, Math.PI * 0.15 + Math.PI, Math.PI * 0.7), mat(0xd9c7a7, { side: THREE.DoubleSide }));
-  ctop.rotation.x = -Math.PI / 2; ctop.rotation.z = 0; ctop.position.y = 0.81; cmd.add(ctop);
-  const wall = box(3.4, 1.6, 0.08, 0x212529); wall.position.set(0, 1.9, -1.6); cmd.add(wall);
-  const cmdScreen = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.4), new THREE.MeshBasicMaterial({ color: 0x1a1d22 }));
-  cmdScreen.position.set(0, 1.9, -1.55); cmd.add(cmdScreen);
-  const cmdSign = textSprite('NOVA 指揮台', { size: 56 }); cmdSign.position.set(0, 3.05, -1.6); cmd.add(cmdSign);
-  cmd.position.set(0, 0, 0.2);
-  scene.add(cmd);
-
-  // Rooms.
-  const river = glassRoom(-8.5, 5.5, 6, 5, 'RIVER 辦公室');
-  const rd = desk(0x868e96); rd.group.position.set(0, 0, 0.2); river.add(rd.group);
-  const plant = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.1, 8), mat(0x2f9e44)); plant.position.set(2.3, 0.55, -1.8); river.add(plant);
-  scene.add(river);
-  const meet = glassRoom(8.5, 5.5, 6, 5, '會議室');
-  const mtable = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.06, 24), mat(0xd9c7a7)); mtable.position.y = 0.74; meet.add(mtable);
-  const mleg = box(0.12, 0.72, 0.12, 0x55585e); mleg.position.y = 0.36; meet.add(mleg);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const c = box(0.45, 0.5, 0.45, 0x3d4350); c.position.set(Math.cos(a) * 1.8, 0.25, Math.sin(a) * 1.8); meet.add(c);
-  }
-  scene.add(meet);
-  // Elevator with floor indicator; upper floors reserved.
-  const lift = new THREE.Group();
-  const frame = box(2.2, 2.8, 0.3, 0x868e96); frame.position.y = 1.4; lift.add(frame);
-  for (const x of [-0.45, 0.45]) { const door = box(0.86, 2.3, 0.05, 0xced4da); door.position.set(x, 1.2, 0.17); lift.add(door); }
-  const ind = textSprite('1F ▲ 2F–3F 預留', { size: 50, w: 560, bg: 'rgba(33,37,41,0.92)', color: '#ffd43b' }); ind.position.set(0, 3.2, 0.2); lift.add(ind);
-  lift.position.set(10.2, 0, -8.7);
-  scene.add(lift);
-
-  // Seats.
-  const seats = {};
-  for (const [seat, p] of Object.entries(PLACES)) {
-    const g = new THREE.Group();
-    g.position.set(p.x, 0, p.z); g.rotation.y = p.rot;
-    let screen = null;
-    if (seat !== 'NOVA') { const d = desk(SEAT_COLOR[seat]); g.add(d.group); screen = d.screen; }
-    const f = figure(seat);
-    f.position.z = seat === 'NOVA' ? 0.9 : 0.75;
-    if (seat === 'NOVA') f.rotation.y = 0; // faces the wall display
-    g.add(f);
-    const stopSign = textSprite('STOP', { size: 60, w: 256, bg: 'rgba(201,42,42,0.95)', color: '#ffffff' });
-    stopSign.position.set(0, 0.45, -0.45); stopSign.scale.multiplyScalar(0.55); stopSign.visible = false; g.add(stopSign);
-    scene.add(g);
-    seats[seat] = { group: g, fig: f, screen: seat === 'NOVA' ? cmdScreen : screen, stopSign, anim: 'unknown', phase: Math.random() * 6 };
-  }
-
-  // Handoff papers (pool of 3).
-  const papers = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.4), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })); m.visible = false; scene.add(m); return m; });
+  const nav = createNav();
+  const floors = {};          // id → buildFloor() result (ext always; 1F..3F while built)
+  const assets = new Map();   // slot → Object3D (RN-OFFICE-004 interface; nothing is loaded here)
+  let lastModel = null;
   let handoffs = [];
+  const ctx = () => ({ THREE, tier, label: textSprite });
+
+  function mountAssets(f) {
+    for (const [slot, o] of assets) {
+      const p = f.slots[slot];
+      if (p && !o.parent) { o.position.set(p.x, p.y, p.z); f.group.add(o); }
+    }
+  }
+  function ensure(id) {
+    if (floors[id]) return floors[id];
+    const f = buildFloor(id, ctx());
+    f.group.position.y = floorBase(id);
+    f.group.visible = false;
+    scene.add(f.group);
+    floors[id] = f;
+    mountAssets(f);
+    if (id === '2F') applyModel();
+    return f;
+  }
+  function drop(id) {
+    const f = floors[id];
+    if (!f) return;
+    for (const o of assets.values()) if (o.parent === f.group) f.group.remove(o); // assets outlive the floor
+    disposeTree(f.group);
+    delete floors[id];
+  }
+  const seatsNow = () => floors['2F']?.seats ?? {};
+
+  // Papers for handoffs (pool of 3); shown on 2F only.
+  const papers = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.4), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })); m.visible = false; m.position.y = floorBase('2F'); scene.add(m); return m; });
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  controls.minDistance = 3; controls.maxDistance = 50;
+  controls.minDistance = 3;
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.screenSpacePanning = false;
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-  let fly = null;
+  const clampCamera = () => {
+    const base = floorBase(nav.current);
+    controls.target.x = Math.max(-16, Math.min(16, controls.target.x));
+    controls.target.z = Math.max(-12, Math.min(12, controls.target.z));
+    controls.target.y = Math.max(base, controls.target.y);
+    if (camera.position.y < base + 0.6) camera.position.y = base + 0.6; // never below the floor
+  };
+
   // Portrait phones see a narrow slice of the floor: pull the camera back along its view line.
-  const viewPos = (v) => {
-    const p = new THREE.Vector3(...v.pos), t = new THREE.Vector3(...v.target);
+  const presetFor = (view) => {
+    const pr = view === 'ext' ? PRESET.ext : PRESET.floor, base = floorBase(view);
+    const p = new THREE.Vector3(pr.pos[0], pr.pos[1] + base, pr.pos[2]), t = new THREE.Vector3(pr.target[0], pr.target[1] + base, pr.target[2]);
     const aspect = (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
     const k = aspect < 0.8 ? Math.min(1.7, 0.95 / Math.max(aspect, 0.4)) : 1;
-    return t.clone().add(p.sub(t).multiplyScalar(k));
+    return { pos: t.clone().add(p.sub(t).multiplyScalar(k)), target: t, maxDist: pr.maxDist * (k > 1 ? k : 1) };
   };
-  function focus(name) {
-    const v = VIEWS[name] ?? VIEWS.overview;
-    fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: viewPos(v), toT: new THREE.Vector3(...v.target) };
+  let fly = null;
+  function setVisible(view) {
+    for (const [id, f] of Object.entries(floors)) f.group.visible = id === view;
   }
-  camera.position.copy(viewPos(VIEWS.overview)); controls.target.set(...VIEWS.overview.target);
+  function goTo(view, { instant = false } = {}) {
+    const r = nav.go(view);
+    if (!r) return false;
+    for (const id of r.dispose) drop(id);
+    for (const id of r.build) ensure(id);
+    ensure(r.view);
+    setVisible(r.view);
+    const pr = presetFor(r.view);
+    controls.maxDistance = pr.maxDist;
+    fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
+    if (instant) { nav.tick(TRANSITION_TOTAL_MS); fly.t = 1; }
+    return true;
+  }
+  {
+    ensure('ext'); floors.ext.group.visible = true;
+    const pr = presetFor('ext');
+    camera.position.copy(pr.pos); controls.target.copy(pr.target); controls.maxDistance = pr.maxDist;
+  }
 
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    // Narrow (portrait phone) screens need a wider vertical angle to keep the floor in view.
     camera.fov = w / h < 0.8 ? 62 : 45;
     camera.updateProjectionMatrix();
   }
   addEventListener('resize', resize);
   resize();
 
-  // Picking: tap/click a figure or desk → onPick(seat).
+  // Picking: tap/click a figure or desk on 2F → onPick(seat).
   const ray = new THREE.Raycaster();
   let down = null;
   canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
   canvas.addEventListener('pointerup', (e) => {
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    if (!down || nav.current !== '2F' || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    const seats = seatsNow();
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
     const hit = ray.intersectObjects(Object.values(seats).map((s) => s.group), true)[0];
@@ -237,23 +159,29 @@ export function createOffice(canvas, { onPick } = {}) {
     if (seat && onPick) onPick(seat);
   });
 
-  function update(model) {
-    for (const s of model.seats) {
+  // The model (real or labelled simulation) is stored; 2F figures are (re)dressed from it whenever they exist.
+  function applyModel() {
+    const seats = seatsNow();
+    if (!lastModel) return;
+    for (const s of lastModel.seats) {
       const o = seats[s.seat];
       if (!o) continue;
       o.anim = s.anim;
       const u = o.fig.userData;
       u.bodyMat.color.setHex(s.anim === 'unknown' ? GREY : u.color);
+      // Unknown = half transparent and still; nothing else is ever faded.
+      u.bodyMat.transparent = s.anim === 'unknown'; u.bodyMat.opacity = s.anim === 'unknown' ? 0.5 : 1; u.bodyMat.needsUpdate = true;
       u.marker.material.color.setHex(TONE[s.tone] ?? TONE.unknown);
       o.stopSign.visible = s.stopped;
       if (o.screen) o.screen.material.color.setHex(s.anim === 'working' ? 0x74c0fc : s.anim === 'unknown' || s.anim === 'stopped' ? 0x1a1d22 : 0x495057);
     }
-    handoffs = model.handoffs.filter((h) => h.animate && seats[h.to]).slice(0, papers.length);
-    papers.forEach((p, i) => { p.visible = i < handoffs.length; });
+    handoffs = lastModel.handoffs.filter((h) => h.animate && seats[h.to]).slice(0, papers.length);
   }
+  function update(model) { lastModel = model; applyModel(); }
 
   const from = new THREE.Vector3(), to = new THREE.Vector3();
   function animate(t) {
+    const seats = seatsNow();
     for (const o of Object.values(seats)) {
       const u = o.fig.userData;
       const k = t + o.phase;
@@ -268,46 +196,77 @@ export function createOffice(canvas, { onPick } = {}) {
       if (o.anim !== 'waiting') u.marker.scale.setScalar(1);
       u.marker.rotation.y = o.anim === 'unknown' || o.anim === 'stopped' ? 0 : k * 1.5;
     }
-    handoffs.forEach((h, i) => {
-      const p = papers[i];
-      const a = seats.NOVA.group.position, b = seats[h.to].group.position;
-      from.set(a.x, 1.0, a.z + 0.6); to.set(b.x, 0.85, b.z + 0.2);
+    const show = nav.current === '2F' && seats.NOVA;
+    papers.forEach((p, i) => {
+      p.visible = !!show && i < handoffs.length;
+      if (!p.visible) return;
+      const h = handoffs[i];
+      const a = seats.NOVA.group.position, b = seats[h.to].group.position, y0 = floorBase('2F');
+      from.set(a.x, y0 + 1.0, a.z + 0.6); to.set(b.x, y0 + 0.85, b.z + 0.2);
       const f = ((t * 0.25) + i / papers.length) % 1;
       p.position.lerpVectors(from, to, f);
       p.position.y += Math.sin(f * Math.PI) * 1.6;
       p.rotation.set(-Math.PI / 2 + Math.sin(f * 6) * 0.3, f * 4, 0);
     });
   }
+  // Lift doors follow the navigation phases (only the current floor's doors are visible).
+  function doors() {
+    const f = floors[nav.current];
+    if (!f?.doors) return;
+    const open = nav.doors();
+    f.doors.left.position.x = f.doors.x - 0.45 - 0.55 * open;
+    f.doors.right.position.x = f.doors.x + 0.45 + 0.55 * open;
+  }
+
+  // Quality drop at run time: half the circle detail, pixel ratio 1; every floor is rebuilt from scratch.
+  function degrade(reason) {
+    if (tier === 'low') return;
+    tier = 'low';
+    renderer.setPixelRatio(pixelRatioFor('low', dpr));
+    resize();
+    const cur = nav.current;
+    for (const id of Object.keys(floors)) drop(id);
+    nav.reset();
+    ensure('ext');
+    if (cur !== 'ext') { ensure(cur); nav.markBuilt(cur); }
+    setVisible(cur);
+    degradeReason = reason;
+  }
+  let degradeReason = null;
 
   let last = 0, frames = 0, fpsT = 0, fps = 0, running = true;
-  const FRAME_MS = 1000 / 30;
+  const FRAME_MS = 1000 / 60;
   function loop(ms) {
     if (!running) return;
     requestAnimationFrame(loop);
     if (document.hidden || ms - last < FRAME_MS - 1) return;
+    const dt = last ? ms - last : 16;
     last = ms;
-    const t = ms / 1000;
+    if (!pick.forced && governor.sample(ms, dt)) degrade('fps<30 3s');
+    nav.tick(dt);
     if (fly) {
-      fly.t = Math.min(1, fly.t + 0.045);
+      fly.t = Math.min(1, fly.t + dt / TRANSITION_TOTAL_MS);
       const e = 1 - (1 - fly.t) ** 3;
       camera.position.lerpVectors(fly.fromP, fly.toP, e);
       controls.target.lerpVectors(fly.fromT, fly.toT, e);
       if (fly.t >= 1) fly = null;
     }
     controls.update();
-    animate(t);
+    clampCamera();
+    doors();
+    animate(ms / 1000);
     renderer.render(scene, camera);
     frames++;
     if (ms - fpsT >= 1000) { fps = Math.round((frames * 1000) / (ms - fpsT)); frames = 0; fpsT = ms; }
   }
   requestAnimationFrame(loop);
 
-  // Screen position of each seat's status box anchor (above the head), for the HTML overlay.
   const v = new THREE.Vector3();
   function anchors() {
     const out = {};
+    if (nav.current !== '2F') return out;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    for (const [seat, o] of Object.entries(seats)) {
+    for (const [seat, o] of Object.entries(seatsNow())) {
       o.fig.getWorldPosition(v); v.y += 2.05; v.project(camera);
       out[seat] = { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h, visible: v.z < 1 && v.z > -1 };
       o.fig.getWorldPosition(v); v.y += 0.8; v.project(camera);
@@ -315,6 +274,20 @@ export function createOffice(canvas, { onPick } = {}) {
     }
     return out;
   }
-  const stats = () => ({ fps, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(), figures: Object.keys(seats).length, handoffsAnimated: handoffs.length, anim: Object.fromEntries(Object.entries(seats).map(([k, o]) => [k, o.anim])) });
-  return { update, focus, anchors, stats, resize, stop: () => { running = false; renderer.dispose(); } };
+  const stats = () => {
+    const vs = visibleStats(scene);
+    return {
+      fps, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, sceneTriangles: vs.triangles, sceneCalls: vs.calls,
+      pixelRatio: renderer.getPixelRatio(), tier, tierReason: pick.reason, tierForced: pick.forced, degraded: degradeReason,
+      view: nav.current, phase: nav.phase, built: nav.built, figures: Object.keys(seatsNow()).length,
+      handoffsAnimated: nav.current === '2F' ? handoffs.length : 0,
+      anim: Object.fromEntries(Object.entries(seatsNow()).map(([k, o]) => [k, o.anim])),
+    };
+  };
+  // RN-OFFICE-004 hook: attach an already loaded Object3D (e.g. a MAYA GLB) to a named slot. Nothing is fetched here.
+  function mountAsset(slot, obj) {
+    assets.set(slot, obj);
+    for (const f of Object.values(floors)) mountAssets(f);
+  }
+  return { update, focus: goTo, anchors, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
 }

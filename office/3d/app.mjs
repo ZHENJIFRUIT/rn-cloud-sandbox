@@ -1,7 +1,8 @@
 // RN 101 3D HQ — browser glue. Read-only: GET requests only, no token, no writes, nothing cached.
 // Data: ../app/snapshot.json (built server-side by office/collect.mjs) or, when that file is absent, a live
 // unauthenticated read of the public sandbox repo from this browser. ?sim=1 shows the labelled simulation instead.
-import { createOffice, VIEWS } from './lib/scene.mjs';
+import { createOffice } from './lib/scene.mjs';
+import { VIEW_IDS, VIEW_LABEL, KEY_TO_VIEW } from './lib/floors.mjs';
 import { fromSnapshot, simulate } from './lib/model.mjs';
 import { project, assertPublicSafe, collectionHealth, SCHEMA } from '../app/lib/core.mjs';
 import { collect } from '../app/lib/github.mjs';
@@ -40,11 +41,19 @@ try {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
   throw e;
 }
-window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), model: () => model, focus: (v) => office.focus(v) };
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), model: () => model, focus: (v) => goView(v) };
 
-// Area buttons.
-$('views').innerHTML = Object.entries(VIEWS).map(([id, v]) => `<button type="button" data-v="${id}">${esc(v.label)}</button>`).join('');
-$('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) { office.focus(b.dataset.v); $('sheet').hidden = true; openSeat = null; } });
+// Bottom buttons: 外觀 / 1F / 2F / 3F (keys 1–4). Labels show only on 2F, where the figures are.
+$('views').innerHTML = VIEW_IDS.map((id, i) => `<button type="button" data-v="${id}" aria-keyshortcuts="${i + 1}" aria-pressed="${id === 'ext'}">${esc(VIEW_LABEL[id])}</button>`).join('');
+function goView(id) {
+  if (!office.focus(id)) return;
+  for (const b of $('views').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === id));
+  $('sheet').hidden = true; openSeat = null;
+  document.body.classList.toggle('lab-off', id !== '2F');
+}
+$('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) goView(b.dataset.v); });
+addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const v = KEY_TO_VIEW[e.key]; if (v) goView(v); });
+document.body.classList.add('lab-off');
 
 // Status boxes follow the figures.
 const labels = {};
@@ -64,7 +73,7 @@ const fullW = {};
 function placeLabels() {
   requestAnimationFrame(placeLabels);
   if (!model || document.hidden) return;
-  const a = office.anchors();
+  const a = office.anchors(); // empty unless 2F is the current view
   // Full status boxes when they fit; when any two would overlap (zoomed out, narrow phone) every box shrinks to
   // name + colour, and the full text comes back on zoom-in or in the tap sheet.
   const boxes = Object.keys(labels).filter((k) => a[k]?.visible).map((k) => ({ x: a[k].x, y: a[k].y, w: fullW[k] ?? 120 }));
@@ -72,7 +81,7 @@ function placeLabels() {
   document.body.classList.toggle('compact', overlap);
   for (const [seat, d] of Object.entries(labels)) {
     const p = a[seat];
-    d.style.display = p?.visible ? '' : 'none';
+    d.style.display = p?.visible ? '' : 'none'; // no anchor → hidden
     if (p) d.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -100%)`;
   }
 }

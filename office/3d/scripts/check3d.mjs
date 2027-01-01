@@ -2,7 +2,7 @@
 // Simulated device check for the 3D HQ (NOT an iPhone acceptance): local headless Chrome over the DevTools
 // protocol with device emulation. Needs the preview server (office/scripts/serve.mjs) and a Chrome binary.
 //   node office/3d/scripts/check3d.mjs <outDir> [baseUrl] [chromePath]
-// Per device (iPhone-sized 390×844, desktop 1280×800): the scene starts (WebGL), six figures and six status boxes,
+// Per device (iPhone-sized 390×844, desktop 1280×800): the scene starts (WebGL), starts on the exterior; 2F shows six figures and six status boxes; 3F/1F buttons switch floors;
 // banner says 真實資料 (or 無資料 when no source was readable) and never 模擬; ?sim=1 says 模擬; tapping a figure
 // opens its status sheet; an area button moves the camera; frame rate is reported (software GL: indicative only).
 import { spawn } from 'node:child_process';
@@ -57,19 +57,26 @@ for (const d of devices) {
   if (d.ua) await send('Emulation.setUserAgentOverride', { userAgent: d.ua });
   await send('Page.navigate', { url: base });
   await ready();
+  const ext = await evalJs(probe);
+  await shot(`${d.name}-exterior`);
+  results.push({ check: `${d.name} exterior default`, view: await evalJs('__rn101.stats().view'), tier: await evalJs('__rn101.stats().tier'), ok: (await evalJs('__rn101.stats().view')) === 'ext' && ext.minButton >= 44 });
+  await evalJs(`__rn101.focus('2F')`); await sleep(1200);
   const r = await evalJs(probe);
-  await shot(`${d.name}-overview`);
+  await shot(`${d.name}-2F`);
   const real = /^(真實資料|無資料)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
   results.push({ check: `${d.name} real`, ...r, ok: r.webgl && r.figures === 6 && r.labels === 6 && r.labelsShown >= 5 && real && !r.overflow && r.minButton >= 44 });
   const picked = await evalJs(tapSeat('CLAUDE'));
   await sleep(300); await shot(`${d.name}-sheet`);
   results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
-  await evalJs(`document.querySelector('#views button[data-v=desks]').click()`);
-  await sleep(1500); await shot(`${d.name}-desks`);
-  const moved = await evalJs(probe);
-  results.push({ check: `${d.name} area button`, labelsShown: moved.labelsShown, ok: moved.labelsShown >= 4 });
+  for (const v of ['3F', '1F']) {
+    await evalJs(`document.querySelector('#views button[data-v=${v}]').click()`);
+    await sleep(1200); await shot(`${d.name}-${v}`);
+    const st = await evalJs('__rn101.stats()');
+    results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, ok: st.view === v && st.sceneTriangles <= 60000 });
+  }
   await send('Page.navigate', { url: `${base}?sim=1` });
   await ready();
+  await evalJs(`__rn101.focus('2F')`); await sleep(1200);
   const s = await evalJs(probe);
   await shot(`${d.name}-sim`);
   results.push({ check: `${d.name} sim`, banner: s.banner, mode: s.mode, handoffsAnimated: s.handoffsAnimated, ok: s.mode === 'sim' && /^模擬模式/.test(s.banner) && s.handoffsAnimated === 2 });
