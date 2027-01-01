@@ -299,3 +299,18 @@ test('SVG: only XML 1.0 characters are accepted', () => {
   for (const ch of ['\u00e9', '\u4e2d', '\u{1F600}', '\uFFFD', '\uE000'])
     assert.equal(validateSvg(`${ok}<text x="1" y="1">a${ch}b</text></svg>`).ok, true, `U+${ch.codePointAt(0).toString(16)}`);
 });
+
+test('GLB material and node floats have at most 6 decimals and repeated renders are byte-identical', async () => {
+  const a = await renderScene(SCENE); const b = await renderScene(SCENE);
+  assert.equal(a.ok, true);
+  assert.ok(Buffer.from(a.files['scene.glb']).equals(Buffer.from(b.files['scene.glb'])));
+  const g = Buffer.from(a.files['scene.glb']); const j = JSON.parse(g.subarray(20, 20 + g.readUInt32LE(12)).toString());
+  assert.ok(j.materials.length > 0);
+  const nums = [];
+  const walk = (v) => { if (typeof v === 'number') nums.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+  walk(j.materials); walk(j.nodes);
+  assert.ok(nums.some((n) => !Number.isInteger(n)));
+  for (const n of nums) assert.equal(Number(n.toFixed(6)), n, String(n));
+  for (const m of j.materials) assert.ok(m.pbrMetallicRoughness.baseColorFactor.length === 4);
+  assert.equal(inspectGlb(a.files['scene.glb']).ok, true);
+});

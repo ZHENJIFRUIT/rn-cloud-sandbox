@@ -12,8 +12,8 @@
   },
   "outputs": {
     "scene.glb": {
-      "sha256": "ca573bb4c9c1606e0e7bffcfd42e6830f3c4c118e7cc8603317d4a19a4173598",
-      "bytes": 87308,
+      "sha256": "c6c5668303f00aaaa76ad8e11fcf9022d2816fd4467863271a295c980e57f3cf",
+      "bytes": 86984,
       "nodes": 21,
       "meshes": 21,
       "animations": 1
