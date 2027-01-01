@@ -101,6 +101,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       dropMeshes(f.replaceable);       // the built-in furniture goes; lift frame, labels, figures and hit proxies stay
       f.group.add(baked);
       f.asset = baked;
+      refit(id); // the mounted model is narrower than the built-in layout: tighten the default view if nobody moved the camera yet
       for (const [tag, pos] of Object.entries(GLB_LABELS[id] ?? {})) f.labels[tag]?.position.set(...pos); // labels follow their furniture
       if (id === '2F') { seatOnDesks(f); dressSeats(f); applyModel(); }
     }).catch((e) => fallback(file, { reason: `ERROR ${e?.message ?? e}` }));
@@ -164,11 +165,18 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
   // so a portrait iPhone pulls back / widens the fov instead of leaving wide empty margins.
   const aspectNow = () => (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
   const presetFor = (view) => {
-    const fr = frameFor(view, aspectNow()), base = floorBase(view);
+    const fr = frameFor(view, aspectNow(), { model: !!floors[view]?.asset }), base = floorBase(view);
     const t = new THREE.Vector3(fr.target[0], fr.target[1] + base, fr.target[2]);
     return { pos: t.clone().addScaledVector(new THREE.Vector3(...fr.dir), fr.dist), target: t, maxDist: fr.maxDist, fov: fr.fov };
   };
-  let fly = null;
+  let fly = null, touched = false; // touched: the visitor has moved the camera since the last view change
+  controls.addEventListener('start', () => { touched = true; });
+  function refit(id) {
+    if (nav.current !== id || touched) return;
+    const pr = presetFor(id);
+    controls.maxDistance = pr.maxDist;
+    fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
+  }
   function setVisible(view) {
     for (const [id, f] of Object.entries(floors)) f.group.visible = id === view;
   }
@@ -181,7 +189,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     setVisible(r.view);
     const pr = presetFor(r.view);
     controls.maxDistance = pr.maxDist;
-    camera.fov = pr.fov; camera.updateProjectionMatrix();
+    camera.fov = pr.fov; camera.updateProjectionMatrix(); touched = false;
     fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
     if (instant) { nav.tick(TRANSITION_TOTAL_MS); fly.t = 1; }
     return true;

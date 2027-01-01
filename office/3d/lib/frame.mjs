@@ -13,6 +13,13 @@ export const SUBJECT = {
   '2F': { w: 21, h: 13, fillW: 0.72, fillH: 0.8, dir: [0, 16.2, 15], target: [0, 0.8, 0], maxDist: 40 },
   '3F': { w: 9.5, h: 9, fillW: 0.72, fillH: 0.8, dir: [0, 16.2, 15], target: [0, 0.8, 0], maxDist: 40 },
 };
+// The built-in floors (no MAYA model mounted, e.g. the file failed verification) fill the whole 26 m shell, so they are
+// framed for that width; only a mounted model is framed tighter.
+export const BUILTIN = {
+  '1F': { w: 26, h: 18, fillW: 0.85, fillH: 0.85 },
+  '2F': { w: 26, h: 18, fillW: 0.85, fillH: 0.85 },
+  '3F': { w: 26, h: 18, fillW: 0.85, fillH: 0.85 },
+};
 const len = (v) => Math.hypot(v[0], v[1], v[2]);
 
 // Distance at which a subject of w × h metres takes `fillW` of the width and at most `fillH` of the height.
@@ -27,13 +34,15 @@ export function widthShare(w, d, aspect, fovDeg) {
   return w / (2 * d * Math.tan((fovDeg * Math.PI) / 360) * aspect);
 }
 
-export function frameFor(view, aspect) {
-  const s = SUBJECT[view] ?? SUBJECT['2F'];
+// model: true only while that floor's MAYA model is mounted; any other case is framed for the built-in layout.
+export function frameFor(view, aspect, { model = false } = {}) {
+  const s0 = SUBJECT[view] ?? SUBJECT['2F'];
+  const s = model || view === 'ext' ? s0 : { ...s0, ...BUILTIN[view] };
   const a = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 1;
   const fov = fovFor(a);
   const base = len(s.dir);
   // Never closer than the default preset distance on a wide screen; pull back only as far as the framing needs.
   const dist = Math.max(distanceFor(s, a, fov), a >= PORTRAIT_ASPECT ? base * 0.85 : 0);
   const unit = s.dir.map((x) => x / base);
-  return { fov, dist, dir: unit, target: s.target.slice(), maxDist: Math.max(s.maxDist, dist * 1.4), share: widthShare(s.w, dist, a, fov) };
+  return { fov, dist, dir: unit, target: s.target.slice(), maxDist: Math.max(s.maxDist, dist * 1.4), share: widthShare(s.w, dist, a, fov), model };
 }

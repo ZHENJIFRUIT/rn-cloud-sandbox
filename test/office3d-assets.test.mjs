@@ -233,7 +233,7 @@ test('floor replacement keeps the lift frame, labels and hit proxies; only furni
 test('camera framing: portrait phones pull back so the main subject takes ≥ 60 % of the width; the exterior fits whole', () => {
   const portrait = 390 / 844, landscape = 1280 / 800;
   for (const v of ['1F', '2F', '3F']) {
-    const p = frameFor(v, portrait), l = frameFor(v, landscape);
+    const p = frameFor(v, portrait, { model: true }), l = frameFor(v, landscape, { model: true });
     assert.ok(portrait < PORTRAIT_ASPECT);
     assert.equal(p.fov, 62); assert.equal(l.fov, 45);
     assert.ok(p.share >= 0.6, `${v} portrait share ${p.share}`);
@@ -241,15 +241,26 @@ test('camera framing: portrait phones pull back so the main subject takes ≥ 60
     assert.ok(p.maxDist >= p.dist, 'the user can still zoom out from the default');
     assert.ok(l.share <= 1, `${v} landscape still fits`);
   }
+  // Without a mounted model (failed verification → built-in layout, 26 m wide) the view is wider and nothing is clipped.
+  for (const v of ['1F', '2F', '3F']) {
+    const fb = frameFor(v, portrait), m = frameFor(v, portrait, { model: true });
+    assert.equal(fb.model, false); assert.equal(m.model, true);
+    assert.ok(fb.dist > m.dist || v !== '3F', `${v}: built-in is not framed tighter than the model`);
+    assert.ok(widthShare(26, fb.dist, portrait, 62) <= 0.86, `${v}: the whole 26 m shell fits (${widthShare(26, fb.dist, portrait, 62)})`);
+    assert.ok(widthShare(26, frameFor(v, landscape).dist, landscape, 45) <= 1, `${v}: landscape shell fits`);
+  }
+  const src = readFileSync('office/3d/lib/scene.mjs', 'utf8');
+  assert.match(src, /frameFor\(view, aspectNow\(\), \{ model: !!floors\[view\]\?\.asset \}\)/, 'framing follows whether the model is mounted');
+  assert.match(src, /refit\(id\); \/\/ the mounted model/, 'a model mounted after entering tightens the view unless the visitor moved the camera');
   const e = frameFor('ext', portrait);
   assert.ok(e.share <= 0.95 && e.share >= 0.7, `exterior share ${e.share}`);
   assert.ok(frameFor('ext', landscape).dist >= 30);
   // exact numbers: 2F, 21 m wide, aspect 390/844, vertical fov 62°
-  const two = frameFor('2F', portrait);
+  const two = frameFor('2F', portrait, { model: true });
   assert.ok(Math.abs(two.dist - 21 / (0.72 * 2 * Math.tan((31 * Math.PI) / 180) * portrait)) < 1e-9);
   assert.ok(Math.abs(widthShare(21, two.dist, portrait, 62) - 0.72) < 1e-9);
   // wider phone (landscape) keeps at least the RN-OFFICE-003 default distance
-  assert.ok(frameFor('2F', landscape).dist >= Math.hypot(16.2, 15) * 0.85);
+  assert.ok(frameFor('2F', landscape, { model: true }).dist >= Math.hypot(16.2, 15) * 0.85);
   // unusable aspect values fall back to a square screen instead of NaN
   for (const a of [0, NaN, -1, undefined]) assert.ok(Number.isFinite(frameFor('2F', a).dist));
   // direction vector is unit length
