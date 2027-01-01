@@ -1,16 +1,19 @@
-// RN-INFRA-008 seat duty grant (pure; no I/O). A duty grant lets ONE seat take routine work for at most 7 days
-// without a NOVA test window. It does not touch the window (still max 6 h) and never overrides STOP: the CLI
+// Seat duty grants (pure; no I/O). Legacy grants allow at most 7 days. RN-INFRA-011 adds one scoped MAYA standing grant.
+// Neither touches the window (still max 6 h) or overrides STOP: the CLI
 // checks the global emergency STOP, then the seat's own STOP, then authorisation (duty grant, else window).
 //
 // The grant is read ONLY from the canonical branch rn-pilot/intake-001, path duty/<SEAT>.json, over REST. A copy
 // in the working tree is ignored. Revoke: delete the file, set "revoked": true, or create intake/STOP-<SEAT>.
 //   { "seat": "MAYA", "approvedBy": "NOVA", "approval": "<issue #2 comment id>",
 //     "activates": "<ISO>", "expires": "<ISO>", "kinds": [...], "dailyTasks": 4, "revoked": false }
+// Standing MAYA grant uses mode:"standing", generation:"<32 lowercase hex>", expires:null and exact Owner approval.
+// Never reuse a generation after revocation or change; revoke in place and use a fresh generation on reissue.
 // Fail closed: any unknown key, missing field, bad time, too-long span, kind outside the seat whitelist or cap
 // above the seat maximum makes the grant invalid, and an invalid grant never falls back to the window.
 import { createHash } from 'node:crypto';
 import { baseChecks, liveLines, taipeiDay } from './protocol.mjs';
 import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachScope } from './merchant-outreach.mjs';
+import { STANDING_APPROVAL, SOCIAL_KIND, socialScope } from './standing-duty.mjs';
 
 export const DUTY_MAX_DAYS = 7;
 export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis', OUTREACH_KIND], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
@@ -24,6 +27,7 @@ export const DUTY_WRITE_MARGIN_MIN = 5;
 // Free GitHub REST quota floor: below it the seat records "quota" and stops for the rest of the Taipei day.
 export const MIN_REST_REMAINING = 200;
 const GRANT_KEYS = ['seat', 'approvedBy', 'approval', 'activates', 'expires', 'kinds', 'dailyTasks', 'revoked'];
+const STANDING_KEYS = [...GRANT_KEYS,'mode','generation'];
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 // A real UTC instant written in canonical form: the shape matches AND it round-trips (no 2026-02-30 roll-over).
 export function strictIso(v) {
@@ -39,17 +43,23 @@ export function dutyState(g, seat, now) {
   const bad = { open: false, code: 3, reason: 'BAD_DUTY' };
   if (typeof g !== 'object' || Array.isArray(g)) return bad;
   const keys = Object.keys(g);
-  if (keys.length !== GRANT_KEYS.length || !GRANT_KEYS.every((k) => keys.includes(k))) return bad;
+  const standing = g.mode === 'standing';
+  const expected = standing ? STANDING_KEYS : GRANT_KEYS;
+  if (keys.length !== expected.length || !expected.every((k) => keys.includes(k))) return bad;
   if (g.revoked !== false) return { open: false, code: 3, reason: 'DUTY_REVOKED' };
-  const allowed = DUTY_KINDS[seat];
+  const allowed = standing ? (seat === 'MAYA' ? [OUTREACH_KIND,SOCIAL_KIND] : null) : DUTY_KINDS[seat];
   if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || (typeof g.approval !== 'string' || !/^\d{6,}$/.test(g.approval))) return bad;
-  if (!strictIso(g.activates) || !strictIso(g.expires)) return bad;
-  const a = Date.parse(g.activates); const e = Date.parse(g.expires); const t = Date.parse(now);
-  if (Number.isNaN(a) || Number.isNaN(e) || Number.isNaN(t) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
+  if (!strictIso(g.activates) || !strictIso(now)) return bad;
+  const a = Date.parse(g.activates); const t = Date.parse(now);
+  const e = standing ? Infinity : Date.parse(g.expires);
+  if (standing) {
+    if (seat !== 'MAYA' || g.approval !== STANDING_APPROVAL || g.expires !== null ||
+        typeof g.generation !== 'string' || !/^[a-f0-9]{32}$/.test(g.generation)) return bad;
+  } else if (!strictIso(g.expires) || !Number.isFinite(e) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
   if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return bad;
   if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > DUTY_DAILY_TASKS[seat]) return bad;
   // This time-limited special grant cannot also reopen other duty kinds.
-  if (g.kinds.includes(OUTREACH_KIND) && (seat !== 'MAYA' || g.approval !== OUTREACH_APPROVAL || g.kinds.length !== 1 || g.dailyTasks > 4)) return bad;
+  if (!standing && g.kinds.includes(OUTREACH_KIND) && (seat !== 'MAYA' || g.approval !== OUTREACH_APPROVAL || g.kinds.length !== 1 || g.dailyTasks > 4)) return bad;
   if (t < a) return { open: false, code: 3, reason: 'DUTY_NOT_ACTIVE' };
   if (t >= e - DUTY_WRITE_MARGIN_MIN * 60_000) return { open: false, code: 3, reason: 'DUTY_EXPIRED' };
   return { open: true };
@@ -58,7 +68,7 @@ export function dutyState(g, seat, now) {
 // The entire validated grant is bound to the claim, not just its approval comment.
 // Fixed key order makes object serialization stable; any authorization field change invalidates it.
 export function grantFingerprint(g) {
-  return createHash('sha256').update(JSON.stringify(GRANT_KEYS.map((k) => [k, g[k]]))).digest('hex');
+  return createHash('sha256').update(JSON.stringify((g.mode === 'standing' ? STANDING_KEYS : GRANT_KEYS).map((k) => [k, g[k]]))).digest('hex');
 }
 export function validSession(session) {
   return typeof session === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(session) && !/^(unknown|null|undefined)$/i.test(session);
@@ -67,7 +77,7 @@ function claimBinding(claim, grant, session, now) {
   const at = Date.parse(claim.at), t = Date.parse(now);
   if (claim.grant !== grant.approval || claim.grantFingerprint !== grantFingerprint(grant)
       || !grant.kinds.includes(claim.kind) || !Number.isFinite(at) || at < Date.parse(grant.activates)
-      || at >= Date.parse(grant.expires) || !Number.isFinite(t) || at > t) {
+      || (grant.mode !== 'standing' && at >= Date.parse(grant.expires)) || !Number.isFinite(t) || at > t) {
     return { ok: false, code: 3, reason: 'CLAIM_GRANT_CHANGED' };
   }
   if (!validSession(session) || !validSession(claim.session) || claim.session !== session)
@@ -101,7 +111,9 @@ function dutyBaseChecks(ledger, comment, inbox, { now, seat }, grant) {
   const scope = complianceScope(comment, p);
   if (!scope.ok) return scope;
   const outreach = outreachScope(comment, p, grant);
-  return outreach.ok ? { ...p, ...scope, ...outreach } : outreach;
+  if (!outreach.ok) return outreach;
+  const social = socialScope(comment,p,grant);
+  return social.ok ? { ...p, ...scope, ...outreach, ...social } : social;
 }
 
 export function decideDuty(ledger, comment, inbox, { now, seat }, grant) {
@@ -140,7 +152,7 @@ export function recordDuty(ledger, comment, inbox, result, { now, seat, session 
   if (result === 'claimed') {
     const d = decideDuty(ledger, comment, inbox, { now, seat }, grant);
     if (!d.ok) return d;
-    return add({ result, commentId: d.commentId, eventId: d.eventId, taskId: d.taskId, kind: d.kind, retry: d.retry, ...(d.operation ? { operation: d.operation, productId: d.productId, refComment: d.refComment } : {}) });
+    return add({ result, commentId: d.commentId, eventId: d.eventId, taskId: d.taskId, kind: d.kind, retry: d.retry, ...(d.operation ? { operation: d.operation, ...(d.productId ? {productId:d.productId} : {}), ...(d.channel ? {channel:d.channel} : {}), refComment: d.refComment } : {}) });
   }
   if (result === 'done' || result === 'failed') {
     const mine = dutyEntries(ledger, seat);
@@ -185,7 +197,7 @@ export function authorizeClaim(ledger, commentId, seat, now, grant, session) {
   if (!Number.isFinite(age) || age < 0 || age >= (TASK_MAX_MIN - DUTY_WRITE_MARGIN_MIN) * 60_000) {
     return { ok: false, code: 3, reason: 'TASK_TIME_LIMIT' };
   }
-  return { ok: true, code: 0, reason: 'CLAIM_OPEN', eventId: c.eventId, taskId: c.taskId, kind: c.kind, productId: c.productId, refComment: c.refComment };
+  return { ok: true, code: 0, reason: 'CLAIM_OPEN', eventId: c.eventId, taskId: c.taskId, kind: c.kind, productId: c.productId, channel: c.channel, refComment: c.refComment };
 }
 
 // Coordinator relay validates durable completed draft handoff against the current canonical grant.

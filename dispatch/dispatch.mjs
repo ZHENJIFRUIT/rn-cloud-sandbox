@@ -17,7 +17,7 @@
 //      rn-pilot/intake-001 (REST). Stops every seat.
 //   2. seat STOP: dispatch/STOP-<SEAT> in the tree, or canonical intake/STOP-<SEAT>. Stops that seat only.
 //   3. authorisation: canonical duty/<SEAT>.json present → that grant must be open (duty.mjs; never falls back);
-//      absent → the NOVA test window dispatch/WINDOW.json must be open (protocol.mjs).
+//      absent → MAYA fails closed; other seats may use the original NOVA test window (protocol.mjs).
 // Any unreadable canonical file counts as STOP (fail closed). Exit: 0 ok, 2 usage/fetch, 3 STOP or not authorised,
 // 4 cap/busy/quota, 5 attempt or time cap, 6 duplicate/stale, 7 invalid (answer once), 8 not for this runner.
 import { readFileSync, writeFileSync, existsSync, readdirSync, lstatSync } from 'node:fs';
@@ -79,6 +79,8 @@ export function authState({ seat, now, stop, grantRead, win }) {
     const d = dutyState(grantRead.grant, seat, now);
     return d.open ? { ok: true, mode: 'duty', grant: grantRead.grant } : { ok: false, code: 3, reason: d.reason };
   }
+  // In standing-duty rollout MAYA must have the canonical grant; deletion cannot revive an older window.
+  if (seat === 'MAYA') return { ok:false, code:3, reason:'NO_DUTY' };
   const w = windowState(win, now);
   return w.open ? { ok: true, mode: 'window' } : { ok: false, code: 3, reason: w.reason };
 }
