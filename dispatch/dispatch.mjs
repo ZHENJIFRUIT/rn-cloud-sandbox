@@ -12,6 +12,8 @@
 //   quota  --seat SEAT                                   → exit 0 if the free REST quota is above the floor, else 4
 //   lint-public  --file F                                → exit 0 if F is safe for the public board, else 7
 //   check-outputs --dir D --event E                      → exit 0 if D/drafts/E/* is within the output limits, else 7
+//   check-dev-diff --base B                              → exit 0 if HEAD's change against origin/B avoids denied paths
+//                                                          (RN-INFRA-014 dev-task: no ledger, STOP, intake/, duty/, .github/), else 7
 // Gate, in this order, at start, after every network call and immediately before every write:
 //   1. global emergency STOP: dispatch/STOP, intake/STOP, pilot/STOP in the tree, or canonical intake/STOP on
 //      rn-pilot/intake-001 (REST). Stops every seat.
@@ -25,6 +27,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { MAX_AGE_MIN, windowState, gatedDecide, gatedRecord } from './protocol.mjs';
+import { checkDevPaths, devBaseOk } from './claude-standing.mjs';
 import { dutyState, decideDuty, recordDuty, authorizeClaim, grantFingerprint, validSession, quotaOk, checkOutputs, lintPublic } from './duty.mjs';
 
 export const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
@@ -79,8 +82,8 @@ export function authState({ seat, now, stop, grantRead, win }) {
     const d = dutyState(grantRead.grant, seat, now);
     return d.open ? { ok: true, mode: 'duty', grant: grantRead.grant } : { ok: false, code: 3, reason: d.reason };
   }
-  // In standing-duty rollout MAYA must have the canonical grant; deletion cannot revive an older window.
-  if (seat === 'MAYA') return { ok:false, code:3, reason:'NO_DUTY' };
+  // Standing-duty seats must have the canonical grant; deletion cannot revive an older window (RN-INFRA-011/014).
+  if (seat === 'MAYA' || seat === 'CLAUDE') return { ok:false, code:3, reason:'NO_DUTY' };
   const w = windowState(win, now);
   return w.open ? { ok: true, mode: 'window' } : { ok: false, code: 3, reason: w.reason };
 }
@@ -139,6 +142,13 @@ function main(argv) {
     const ev = arg('--event'); let files;
     try { files = listFiles(join(arg('--dir'), 'drafts', ev)).map((f) => ({ ...f, path: `drafts/${ev}/${f.path}` })); } catch { out({ ok: false, code: 7, errs: ['NO_OUTPUT'] }); }
     const r = checkOutputs(files, ev); out({ ...r, code: r.ok ? 0 : 7 });
+  }
+  if (cmd === 'check-dev-diff') {
+    const base = arg('--base');
+    if (!devBaseOk(base)) out({ ok: false, code: 7, errs: ['BAD_BASE'] });
+    let paths;
+    try { paths = sh('git', ['diff', '--name-only', '--no-renames', `origin/${base}...HEAD`]).split('\n').filter(Boolean); } catch { out({ ok: false, code: 7, errs: ['DIFF_FAILED'] }); }
+    const r = checkDevPaths(paths); out({ ...r, files: paths.length, code: r.ok ? 0 : 7 });
   }
   const seat = arg('--seat');
   const runtimeSession = process.env.CLAUDE_CODE_REMOTE_SESSION_ID;
