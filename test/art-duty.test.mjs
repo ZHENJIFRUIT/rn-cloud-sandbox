@@ -95,7 +95,7 @@ test('daily cap and one active claim still apply', () => {
   ledger = recordDuty(ledger, c1, inbox, 'claimed', at(now), grant).ledger;
   const c2 = comment(pre(now, { eventId: 'D-20270101-103', taskId: 'RN101-ART-002' }), 5003);
   assert.equal(decideDuty(ledger, c2, inbox, at(now), grant).reason, 'SEAT_BUSY');
-  assert.equal(prepareDutyDispatch(pre(now, { grant: { ...grant, dailyTasks: 5 } })).reason, 'DUTY_CLOSED');
+  assert.equal(prepareDutyDispatch(pre(now, { grant: { ...grant, dailyTasks: 9 } })).reason, 'DUTY_CLOSED');
 });
 
 test('fifth new art task in one Taipei day is DAILY_CAP', () => {

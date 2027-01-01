@@ -9,7 +9,7 @@ const dir = new URL('../dispatch/art/briefs/', import.meta.url);
 const briefs = readdirSync(dir).filter((f) => /^RN101-ART-\d{3}\.md$/.test(f));
 
 test('art briefs: header lines, kind, subject and public lint', () => {
-  assert.deepEqual(briefs.sort(), ['002', '003', '004', '005', '006', '007'].map((n) => `RN101-ART-${n}.md`));
+  assert.deepEqual(briefs.sort(), ['002', '003', '004', '005', '006', '007', '008'].map((n) => `RN101-ART-${n}.md`));
   for (const f of briefs) {
     const s = readFileSync(new URL(f, dir), 'utf8');
     const [t, k, sub] = s.split('\n');

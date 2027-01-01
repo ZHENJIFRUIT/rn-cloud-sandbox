@@ -20,7 +20,7 @@ import { CLAUDE_STANDING_APPROVAL, STANDING_KINDS_CLAUDE, claudeStandingScope, w
 
 export const DUTY_MAX_DAYS = 7;
 export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis', OUTREACH_KIND], CLAUDE: ['ack-smoke', 'storefront-compliance'] };
-export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 20 }; // CLAUDE 20: Owner decision 2027-01-01 (RN-INFRA-014 follow-up)
+export const DUTY_DAILY_TASKS = { MAYA: 8, CLAUDE: 20 }; // MAYA 8 (standing art grants only, see dutyState) and CLAUDE 20: Owner decisions 2027-01-01
 // One original attempt plus one retry per task id. A retry (same task id, new event id) is not a new task and
 // does not count toward the daily cap; it is only allowed after the earlier attempt failed or timed out.
 export const DUTY_ATTEMPTS_PER_TASK = 2;
@@ -69,6 +69,8 @@ export function dutyState(g, seat, now) {
   } else if (!strictIso(g.expires) || !Number.isFinite(e) || e <= a || e - a > DUTY_MAX_DAYS * 86400_000) return bad;
   if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return bad;
   if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > DUTY_DAILY_TASKS[seat]) return bad;
+  // Above 4 a day only for standing art work: any other MAYA grant (window grants, outreach, social) stays at 4.
+  if (seat === 'MAYA' && g.dailyTasks > 4 && (!standing || !g.kinds.every((k) => ALL_ART_KINDS.includes(k)))) return bad;
   // This time-limited special grant cannot also reopen other duty kinds.
   if (!standing && g.kinds.includes(OUTREACH_KIND) && (seat !== 'MAYA' || g.approval !== OUTREACH_APPROVAL || g.kinds.length !== 1 || g.dailyTasks > 4)) return bad;
   if (t < a) return { open: false, code: 3, reason: 'DUTY_NOT_ACTIVE' };

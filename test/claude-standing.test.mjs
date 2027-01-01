@@ -159,12 +159,12 @@ test('work branch is one level under rn-pilot/ (repo ruleset only-rn-pilot-branc
   assert.equal(devBaseOk(b), false); // CLAUDE's own output can never be chosen as a PR base
 });
 
-test('daily ceiling: CLAUDE grant may allow up to 20 tasks, never 21; MAYA stays at 4', () => {
+test('daily ceiling: CLAUDE grant may allow up to 20 tasks, never 21; MAYA art-only standing grants up to 8', () => {
   const now = '2027-01-02T00:00:00Z';
   assert.equal(dutyState({ ...grant, dailyTasks: 20 }, 'CLAUDE', now).open, true);
   assert.notEqual(dutyState({ ...grant, dailyTasks: 21 }, 'CLAUDE', now).open, true);
   assert.notEqual(dutyState({ ...grant, dailyTasks: 0 }, 'CLAUDE', now).open, true);
-  assert.notEqual(dutyState({ ...mayaGrant, dailyTasks: 5 }, 'MAYA', now).open, true);
+  assert.notEqual(dutyState({ ...mayaGrant, dailyTasks: 9 }, 'MAYA', now).open, true);
 });
 
 test('review-fix loop: routine caps CODEX fix rounds at DEV_REVIEW_FIX_ROUNDS, trusts only the CODEX bot, same branch only', async () => {
