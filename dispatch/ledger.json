@@ -217,6 +217,24 @@
       "eventId": "D-20261225-002",
       "taskId": "RN-SELECT-005",
       "kind": "product-research"
+    },
+    {
+      "at": "2027-01-01T08:23:19.520Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "8273459174",
+      "grantFingerprint": "297eea836e6f3655aac1eabaea9169b0ea11f26754751fbcd7d20fe997abc29a",
+      "session": "cse_015a1nFmVLfNkZcQcX8SCS3G",
+      "note": "",
+      "result": "claimed",
+      "commentId": 8276895063,
+      "eventId": "D-20270101-001",
+      "taskId": "RN101-ART-001",
+      "kind": "character-design",
+      "retry": false,
+      "operation": "prepare-original-design-spec",
+      "subject": "RN101 HQ six figures",
+      "refComment": "8275426272"
     }
   ]
 }
