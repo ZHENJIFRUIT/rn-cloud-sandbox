@@ -552,6 +552,20 @@
       "operation": "produce-original-3d-scene",
       "subject": "RN101 chairman office",
       "refComment": "8277043787"
+    },
+    {
+      "at": "2027-01-01T13:14:28.739Z",
+      "seat": "MAYA",
+      "mode": "duty",
+      "grant": "8273459174",
+      "grantFingerprint": "22a9ebae1f8b27f5cc298a789ec91ad24598b71ec36b96fc6a187b963f4a6f94",
+      "session": "cse_015a1nFmBCFxscDU8BbucsJP",
+      "note": "maya/D-20270101-012",
+      "result": "done",
+      "commentId": 8281756397,
+      "eventId": "D-20270101-012",
+      "taskId": "RN101-ART-006",
+      "kind": "3d-scene"
     }
   ]
 }
