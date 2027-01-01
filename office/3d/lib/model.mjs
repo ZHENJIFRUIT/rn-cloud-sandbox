@@ -79,12 +79,14 @@ export function fromSnapshot(snap, nowIso) {
     };
   });
   const handoffs = (Array.isArray(snap.tasks) ? snap.tasks : [])
-    .filter((t) => t && safeUrl(t.dispatchUrl) && SEATS_3D.includes(t.seat) && t.seat !== 'NOVA' && !Number.isNaN(ms(t.at)))
+    // Recency is the dispatch comment's own time (dispatchAt), never the task's last activity: a late result of an
+    // old dispatch is not a new handoff. No dispatch time → listed, never animated.
+    .filter((t) => t && safeUrl(t.dispatchUrl) && SEATS_3D.includes(t.seat) && t.seat !== 'NOVA')
     .map((t) => ({
-      from: 'NOVA', to: t.seat, eventId: t.eventId ?? null, taskId: t.taskId ?? null, at: t.at, url: t.dispatchUrl,
-      animate: !Number.isNaN(gen) && gen - ms(t.at) <= HANDOFF_ANIM_H * 3600_000 && ms(t.at) <= gen + 60_000,
+      from: 'NOVA', to: t.seat, eventId: t.eventId ?? null, taskId: t.taskId ?? null, at: Number.isNaN(ms(t.dispatchAt)) ? null : t.dispatchAt, url: t.dispatchUrl,
+      animate: !Number.isNaN(gen) && !Number.isNaN(ms(t.dispatchAt)) && gen - ms(t.dispatchAt) <= HANDOFF_ANIM_H * 3600_000 && ms(t.dispatchAt) <= gen + 60_000,
     }))
-    .sort((a, b) => ms(b.at) - ms(a.at));
+    .sort((a, b) => (ms(b.at) || 0) - (ms(a.at) || 0));
   const gs = snap.owner?.globalStop;
   const globalStop = !gs?.known ? '未知' : (gs.files?.length ? `全域 STOP（${gs.files.length} 個檔案）` : '無全域 STOP');
   const banner = `真實資料｜快照時間 ${taipei(snap.generatedAt)}${stale ? '｜已過期' : ''}${snap.complete === false ? '｜部分來源讀取失敗' : ''}`;

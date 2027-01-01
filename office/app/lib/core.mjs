@@ -234,14 +234,14 @@ export function buildTasks(src, nowIso) {
     if (finalL && (!lastR || VERB_STATE[lastR.verb] !== LEDGER_STATE[lastL.result])) flags.push({ kind: 'LEDGER_WITHOUT_PUBLIC_RECEIPT', eventId: e.eventId });
     if (lastR && ledgerOk && !lastL) flags.push({ kind: 'RECEIPT_WITHOUT_LEDGER', eventId: e.eventId, url: lastR.url });
     if (lastR && lastL && VERB_STATE[lastR.verb] === 'completed' && LEDGER_STATE[lastL.result] !== 'completed') flags.push({ kind: 'DONE_RECEIPT_LEDGER_MISMATCH', eventId: e.eventId, url: lastR.url });
-    tasks.push({ eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null });
+    tasks.push({ eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
   }
   for (const b of boardOnly.values()) {
     const lastR = b.receipts.reduce(later, null);
     let state = VERB_STATE[lastR.verb];
     let note = '僅有看板回執（自述）';
     if (state === 'claimed' && minutes(lastR.at, nowIso) > BOARD_ACK_OPEN_H * 60) { state = 'unknown'; note = `看板 ACK 超過 ${BOARD_ACK_OPEN_H} 小時沒有結案回執（自述）`; }
-    tasks.push({ eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null });
+    tasks.push({ eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null, dispatchAt: null });
   }
   // Attempts: the same task id dispatched under several event ids is a retry, not several tasks.
   const attempts = new Map();

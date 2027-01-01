@@ -62,13 +62,17 @@ test('handoffs come only from tasks with a real dispatch link; only recent ones 
   const old = new Date(Date.parse(TEST_NOW) - (HANDOFF_ANIM_H + 1) * 3600_000).toISOString().replace(/\.\d+Z$/, 'Z');
   const D = 'https://github.com/ZHENJIFRUIT/rn-cloud-sandbox/issues/11#issuecomment-9999999999';
   s.tasks = [
-    { seat: 'MAYA', taskId: 'RN-TEST-101', eventId: 'D-20261220-001', at: recent, dispatchUrl: D },
-    { seat: 'CLAUDE', taskId: 'RN-TEST-102', eventId: 'D-20261220-002', at: old, dispatchUrl: D },
+    { seat: 'MAYA', taskId: 'RN-TEST-101', eventId: 'D-20261220-001', at: recent, dispatchAt: recent, dispatchUrl: D },
+    { seat: 'CLAUDE', taskId: 'RN-TEST-102', eventId: 'D-20261220-002', at: old, dispatchAt: old, dispatchUrl: D },
+    // Old dispatch with a fresh result: not a new handoff (recency = dispatch time, not last activity).
+    { seat: 'MUSE', taskId: 'RN-TEST-105', eventId: 'D-20261220-004', at: recent, dispatchAt: old, dispatchUrl: D },
+    // No dispatch time: listed, never animated.
+    { seat: 'CODEX', taskId: 'RN-TEST-106', eventId: 'D-20261220-005', at: recent, dispatchAt: null, dispatchUrl: D },
     { seat: 'CODEX', taskId: 'RN-TEST-103', eventId: null, at: recent, dispatchUrl: null }, // board-only: no handoff
     { seat: 'DOT', taskId: 'RN-TEST-104', eventId: 'D-20261220-003', at: recent, dispatchUrl: 'https://example.com/x' }, // foreign link
   ];
   const m = fromSnapshot(s, TEST_NOW);
-  assert.deepEqual(m.handoffs.map((h) => [h.to, h.animate]), [['MAYA', true], ['CLAUDE', false]]);
+  assert.deepEqual(m.handoffs.map((h) => [h.to, h.taskId, h.animate]).sort(), [['CLAUDE', 'RN-TEST-102', false], ['CODEX', 'RN-TEST-106', false], ['MAYA', 'RN-TEST-101', true], ['MUSE', 'RN-TEST-105', false]]);
   assert.ok(m.handoffs.every((h) => h.from === 'NOVA'));
 });
 
@@ -118,4 +122,13 @@ test('vendored three.js is the recorded r171 build with its MIT licence', () => 
   assert.equal(sha('office/3d/vendor/three/three.core.min.js'), 'b54705636e2190fa8b8ccaa7212407340b5b4248a86fda2709a5a15798880b3e');
   assert.equal(sha('office/3d/vendor/three/addons/controls/OrbitControls.js'), 'ffe21e98ec99e876f1865bfc990d2ad302464f6b400f3295571fa5fc41abddfc');
   assert.match(readFileSync('office/3d/vendor/three/LICENSE', 'utf8'), /MIT License/);
+});
+
+test('snapshot tasks carry the dispatch comment time for real dispatches only', () => {
+  const s = snap();
+  for (const t of s.tasks) {
+    if (t.dispatchUrl) assert.match(t.dispatchAt, /^\d{4}-\d{2}-\d{2}T/);
+    else assert.equal(t.dispatchAt, null);
+  }
+  assert.ok(s.tasks.some((t) => t.dispatchAt));
 });

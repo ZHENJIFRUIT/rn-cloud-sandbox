@@ -99,16 +99,22 @@ function showSheet(seat) {
   $('sheet').querySelector('.close').addEventListener('click', () => { $('sheet').hidden = true; });
 }
 
-async function refresh() {
-  if (SIM) { model = simulate(new Date().toISOString()); source = '模擬'; } else {
-    const snap = await loadSnapshot();
-    model = fromSnapshot(snap, new Date().toISOString());
-  }
+let lastSnap = null;
+function apply() {
+  model = SIM ? simulate(new Date().toISOString()) : fromSnapshot(lastSnap, new Date().toISOString());
   office.update(model);
   drawLabels();
   document.body.classList.toggle('sim', model.mode === 'sim');
   $('banner').textContent = `${model.banner}${source && model.mode === 'real' ? `｜${source}` : ''}｜${model.globalStop}`;
 }
+async function refresh() {
+  if (SIM) source = '模擬'; else lastSnap = await loadSnapshot();
+  apply();
+}
 await refresh();
 // Snapshot mode re-reads once every 5 minutes while visible; the live path is not repeated (60 requests/hour).
-if (!SIM) setInterval(() => { if (!document.hidden && source === '伺服器快照') refresh(); }, 5 * 60_000);
+// Freshness is re-evaluated every minute from the data already loaded, so an old live read turns 已過期 on time.
+if (!SIM) {
+  setInterval(() => { if (!document.hidden && source === '伺服器快照') refresh(); }, 5 * 60_000);
+  setInterval(() => { if (!document.hidden) apply(); }, 60_000);
+}
