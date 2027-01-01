@@ -1,0 +1,5 @@
+{
+  "format": "rn101-assets/1",
+  "note": "Only GLB files listed here may exist under office/3d/assets/. Each must be an original MAYA work rendered by the trusted RN-INFRA-013 renderer, with its private delivery branch, task id, sha256 and size recorded. Embedded buffers only; no external uri.",
+  "assets": []
+}

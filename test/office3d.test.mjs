@@ -110,7 +110,9 @@ test('page: CSP hash matches the import map; no remote script, model, texture or
   const files = [];
   const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } };
   walk('office/3d');
-  assert.ok(!files.some((f) => /\.(?:glb|gltf|fbx|obj|png|jpe?g|webp|ktx2|woff2?|ttf|otf|mp3|wav)$/i.test(f)), 'no binary assets');
+  // The only binaries allowed: manifest-listed MAYA GLBs under office/3d/assets/ (checked in the next test).
+  const listed = new Set(JSON.parse(readFileSync('office/3d/assets/MANIFEST.json', 'utf8')).assets.map((a) => join('office/3d/assets', a.file)));
+  assert.ok(!files.some((f) => /\.(?:glb|gltf|fbx|obj|png|jpe?g|webp|ktx2|woff2?|ttf|otf|mp3|wav)$/i.test(f) && !listed.has(f)), 'no unlisted binary assets');
   for (const f of files.filter((x) => /\.(?:mjs|js)$/.test(x) && !x.includes('/vendor/') && !x.includes('/scripts/'))) {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /\bimport\s[^;]*from\s+['"]https?:/, f);
   }
@@ -121,6 +123,8 @@ test('vendored three.js is the recorded r171 build with its MIT licence', () => 
   assert.equal(sha('office/3d/vendor/three/three.module.min.js'), '7beca683cc871059d68974082de4a98e3e589ae0c4322f1a22a25954d97552f1');
   assert.equal(sha('office/3d/vendor/three/three.core.min.js'), 'b54705636e2190fa8b8ccaa7212407340b5b4248a86fda2709a5a15798880b3e');
   assert.equal(sha('office/3d/vendor/three/addons/controls/OrbitControls.js'), 'ffe21e98ec99e876f1865bfc990d2ad302464f6b400f3295571fa5fc41abddfc');
+  assert.equal(sha('office/3d/vendor/three/addons/loaders/GLTFLoader.js'), '45139faddd5aaf48ed2d62203d976e5cbd703db1a592de40527f9f6cf58abd44');
+  assert.equal(sha('office/3d/vendor/three/addons/utils/BufferGeometryUtils.js'), 'c25b7930e570e9ec56173cd3b866ec8d2e10016630db3937efb439daf1cedbf6');
   assert.match(readFileSync('office/3d/vendor/three/LICENSE', 'utf8'), /MIT License/);
 });
 
@@ -141,4 +145,29 @@ test('observed global STOP wins over an unreadable source in the banner', () => 
   assert.equal(fromSnapshot(s, TEST_NOW).globalStop, '全域 STOP 未知');
   s.owner.globalStop = { known: true, files: [] };
   assert.equal(fromSnapshot(s, TEST_NOW).globalStop, '無全域 STOP');
+});
+
+test('MAYA assets: manifest-listed, original, embedded-only glTF 2.0, pinned sha256, size caps', () => {
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const m = JSON.parse(readFileSync('office/3d/assets/MANIFEST.json', 'utf8'));
+  assert.equal(m.format, 'rn101-assets/1');
+  assert.ok(Array.isArray(m.assets));
+  const onDisk = readdirSync('office/3d/assets').filter((f) => f !== 'MANIFEST.json' && f !== 'README.md');
+  assert.deepEqual(onDisk.sort(), m.assets.map((a) => a.file).sort(), 'every file listed, every listed file present');
+  let total = 0;
+  for (const a of m.assets) {
+    assert.deepEqual(Object.keys(a).sort(), ['bytes', 'file', 'sha256', 'source', 'taskId', 'triangles'].sort(), a.file);
+    assert.match(a.file, /^[a-z0-9][a-z0-9-]{0,40}\.glb$/);
+    assert.match(a.taskId, /^RN101-ART-\d{3}$/);
+    assert.match(a.source, /^maya\/D-\d{8}-\d{3}$/);
+    const b = readFileSync(join('office/3d/assets', a.file));
+    assert.equal(b.length, a.bytes, a.file); assert.ok(b.length <= 512_000, a.file); total += b.length;
+    assert.equal(sha(b), a.sha256, a.file);
+    assert.equal(b.toString('latin1', 0, 4), 'glTF'); assert.equal(b.readUInt32LE(4), 2); assert.equal(b.readUInt32LE(8), b.length);
+    const jl = b.readUInt32LE(12); assert.equal(b.toString('latin1', 16, 20), 'JSON');
+    const json = b.subarray(20, 20 + jl).toString('utf8');
+    assert.doesNotMatch(json, /"uri"/, `${a.file}: embedded buffers only`);
+    assert.ok(Number.isInteger(a.triangles) && a.triangles <= 20_000, a.file);
+  }
+  assert.ok(total <= 4_000_000, 'all assets together at most 4 MB');
 });
