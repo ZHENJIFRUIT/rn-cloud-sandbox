@@ -2,15 +2,17 @@
   "seat": "MAYA",
   "approvedBy": "NOVA",
   "approval": "8273459174",
-  "activates": "2027-01-01T08:12:52Z",
+  "activates": "2027-01-01T12:31:31Z",
   "expires": null,
   "kinds": [
     "character-design",
     "interior-design",
-    "visual-assets"
+    "visual-assets",
+    "svg-artwork",
+    "3d-scene"
   ],
   "dailyTasks": 4,
   "revoked": false,
   "mode": "standing",
-  "generation": "a739cdbed61f4a71b2e690c84f5d183a"
+  "generation": "b79ca43c1d9e3018ddd46a474bcdff28"
 }
