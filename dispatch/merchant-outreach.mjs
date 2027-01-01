@@ -2,6 +2,7 @@
 // Authoritative Owner approval: issue #2 comment 8217108362; exact 14 active SKUs at approved baseline.
 // Sender/recipient and provider evidence stay PRIVATE. No HTTP, no email, no credentials.
 import { liveLines } from './protocol.mjs';
+import { STANDING_APPROVAL } from './standing-duty.mjs';
 export const OUTREACH_APPROVAL = '8217108362';
 export const OUTREACH_KIND = 'merchant-outreach';
 export const OUTREACH_SKUS = Object.freeze(['RS-0001','RS-0102','RS-0103','RS-0104','RS-0105','RS-0106','RS-0108','RS-0109','RS-0110','RS-0112','RS-0113','RS-0114','RS-0115','RS-0116']);
@@ -16,7 +17,7 @@ export function outreachScope(comment, parsed, grant) {
       lines[2] !== 'target: RN-SELECT' || lines[3] !== 'operation: prepare-photo-rights-request' ||
       !lines[4].startsWith('product: ') || lines[5] !== 'ref-comment: ' + OUTREACH_APPROVAL) return fail;
   const productId = lines[4].slice(9);
-  if (parsed.seat !== 'MAYA' || grant?.approval !== OUTREACH_APPROVAL ||
+  if (parsed.seat !== 'MAYA' || !(grant?.approval === OUTREACH_APPROVAL || (grant?.mode === 'standing' && grant.approval === STANDING_APPROVAL)) ||
       !OUTREACH_SKUS.includes(productId) || parsed.taskId !== outreachTaskId(productId)) return fail;
   return { ok:true, operation:'prepare-photo-rights-request', productId, refComment:OUTREACH_APPROVAL };
 }

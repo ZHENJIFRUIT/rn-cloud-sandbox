@@ -157,7 +157,7 @@ test('STOP order: global STOP, then seat STOP, then grant; an unreadable canonic
   assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'present', grant: 'BAD' }, win: null }).reason, 'BAD_DUTY');
   const WIN = { approvedBy: 'NOVA', opens: at(0), closes: at(120), allow: { MAYA: ['D-20260301-099'] }, order: ['D-20260301-099'] };
   assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'present', grant: { ...GRANT, revoked: true } }, win: WIN }).reason, 'DUTY_REVOKED', 'an invalid grant never falls back to the window');
-  assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'absent' }, win: WIN }).mode, 'window');
+  assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'absent' }, win: WIN }).reason, 'NO_DUTY', 'MAYA grant deletion cannot reopen a previous window');
   assert.equal(authState({ seat: 'CLAUDE', now: at(1), stop: go, grantRead: { state: 'absent' }, win: null }).reason, 'NO_WINDOW', 'CLAUDE stays stopped without a window');
 });
 

@@ -2,9 +2,10 @@
 // The caller must supply fresh, independently verified inputs. In particular, absence
 // is explicitly acknowledged by Owner: never infer it from a clock or lack of messages.
 import { decideDuty, dutyState, lintPublic, quotaOk } from './duty.mjs';
+import { STANDING_APPROVAL, SOCIAL_KIND } from './standing-duty.mjs';
 import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachTaskId } from './merchant-outreach.mjs';
 
-export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, refComment,
+export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, channel, refComment,
   now, grant, ledger, stop, ownerAway, rate, routineVerified, inbox }) {
   const fail = (reason) => ({ ok: false, reason });
   if (ownerAway !== true) return fail('OWNER_AWAY_UNCONFIRMED');
@@ -24,6 +25,9 @@ export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, re
   } else if (kind === OUTREACH_KIND) {
     if (seat !== 'MAYA' || refComment !== OUTREACH_APPROVAL || !outreachTaskId(productId) || taskId !== outreachTaskId(productId)) return fail('INVALID_OUTREACH_SCOPE');
     lines.push('target: RN-SELECT','operation: prepare-photo-rights-request',`product: ${productId}`,`ref-comment: ${refComment}`);
+  } else if (kind === SOCIAL_KIND) {
+    if (seat !== 'MAYA' || channel !== 'facebook' || refComment !== STANDING_APPROVAL || !/^RN-SELECT-SOCIAL-\d{3}$/.test(taskId) || productId !== undefined) return fail('INVALID_SOCIAL_SCOPE');
+    lines.push('target: RN-SELECT','operation: prepare-original-social-post', 'channel: facebook', 'ref-comment: '+STANDING_APPROVAL);
   } else if (refComment !== undefined) {
     if (typeof refComment !== 'string' || !/^[1-9]\d{5,}$/.test(refComment)) return fail('INVALID_REF');
     lines.push(`ref-comment: ${refComment}`);
