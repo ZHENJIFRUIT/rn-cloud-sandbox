@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash, webcrypto } from 'node:crypto';
 import * as THREE from '../office/3d/vendor/three/three.module.min.js';
-import { createAssetLoader, inspectGlb, bakeMerged, cloneBody, buildSign, ASSET_FILES, FLOOR_AT, GLB_SEATS, SIGN_AT, MAX_GLB_BYTES } from '../office/3d/lib/assets.mjs';
+import { GLB_LABELS, createAssetLoader, inspectGlb, bakeMerged, cloneBody, buildSign, ASSET_FILES, FLOOR_AT, GLB_SEATS, SIGN_AT, MAX_GLB_BYTES } from '../office/3d/lib/assets.mjs';
 import { frameFor, widthShare, PORTRAIT_ASPECT } from '../office/3d/lib/frame.mjs';
 import { createNav } from '../office/3d/lib/floors.mjs';
 import { buildFloor, PLACES } from '../office/3d/lib/build.mjs';
@@ -273,4 +273,22 @@ test('fallback note is one fixed line and is shown by app.mjs when any file fail
   assert.match(app, /onAssetFallback: assetFallback/);
   assert.match(app, /n\.textContent = FALLBACK_NOTE; n\.hidden = false;/);
   assert.match(readFileSync('office/3d/lib/assets.mjs', 'utf8'), /FALLBACK_NOTE = '素材未載入，使用內建模型'/);
+});
+
+test('furniture labels follow the loaded model: every tagged label has a target inside the model footprint; titles and lift labels stay', () => {
+  const lab = () => new THREE.Sprite();
+  const depth = { '1F': 12, '2F': 12, '3F': 7.2 }, half = { '1F': 8, '2F': 10, '3F': 4.2 };
+  for (const id of ['1F', '2F', '3F']) {
+    const f = buildFloor(id, { THREE, tier: 'low', label: lab });
+    assert.deepEqual(Object.keys(f.labels).sort(), Object.keys(GLB_LABELS[id]).sort(), `${id}: tags match`);
+    for (const [tag, [x, y, z]] of Object.entries(GLB_LABELS[id])) {
+      const zMin = FLOOR_AT[id].z - depth[id], zMax = FLOOR_AT[id].z;
+      assert.ok(Math.abs(x) <= half[id] && z >= zMin && z <= zMax && y > 1 && y < 3.6, `${id}/${tag} sits over the model (${x},${y},${z})`);
+      assert.ok(f.group.children.includes(f.labels[tag]), `${id}/${tag} is a real label of the floor`);
+    }
+  }
+  const src = readFileSync('office/3d/lib/scene.mjs', 'utf8');
+  assert.match(src, /for \(const \[tag, pos\] of Object\.entries\(GLB_LABELS\[id\] \?\? \{\}\)\) f\.labels\[tag\]\?\.position\.set\(\.\.\.pos\);/);
+  // the floor title and the lift label are not tagged: they belong to the building, not to the furniture
+  assert.ok(!('title' in buildFloor('2F', { THREE, tier: 'low', label: lab }).labels));
 });

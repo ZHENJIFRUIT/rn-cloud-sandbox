@@ -103,9 +103,10 @@ export function buildFloor(id, ctx) {
   group.name = id;
   // replaceable: built-in furniture meshes a loaded MAYA model takes over; sign: the built-in exterior plate; the lift
   // frame (fixed) and every label stay.
-  const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null };
+  const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null, labels: {} };
   const lambert = (o = {}) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
-  const label = (t, o, x, y, z) => { const s = ctx.label(t, o); s.position.set(x, y, z); group.add(s); return s; };
+  // tag: furniture-specific labels are recorded in out.labels so a loaded MAYA model can move them onto its own furniture.
+  const label = (t, o, x, y, z, tag) => { const s = ctx.label(t, o); s.position.set(x, y, z); group.add(s); if (tag) out.labels[tag] = s; return s; };
 
   const lift = () => {
     const { x, z } = LIFT_POS;
@@ -131,13 +132,13 @@ export function buildFloor(id, ctx) {
     let [px, pz] = at(0, 0); bk.box(1.8, 0.4, 0.8, 0x4c6a92, px, 0.3, pz, ry);
     [px, pz] = at(0, 0.35); bk.box(1.8, 0.5, 0.15, 0x3e5878, px, 0.7, pz, ry);
   };
-  const glassRoom = (x, z, w, d, name) => {
+  const glassRoom = (x, z, w, d, name, tag) => {
     for (const [wx, wz, ww, wd] of [[0, -d / 2, w, 0.06], [-w / 2, 0, 0.06, d], [w / 2, 0, 0.06, d]]) {
       glass.box(ww, 2.4, wd, 0x9fc6e6, x + wx, 1.2, z + wz);
       bk.box(ww, 0.08, wd + 0.02, 0x6b7280, x + wx, 2.4, z + wz);
     }
     bk.box(w, 0.02, d, 0xe9e4da, x, 0.01, z);
-    label(name, { size: 56 }, x, 2.85, z - d / 2);
+    label(name, { size: 56 }, x, 2.85, z - d / 2, tag);
   };
   const deskStatic = (color, px, pz, rot) => {
     const c = Math.cos(rot), s = Math.sin(rot);
@@ -178,7 +179,7 @@ export function buildFloor(id, ctx) {
     bk.box(5, 1.1, 0.9, 0x6b5b45, 0, 0.55, -2);                        // reception counter
     bk.box(5.2, 0.08, 1.1, 0xd9c7a7, 0, 1.13, -2);
     bk.box(4, 1.6, 0.08, 0x212529, 0, 1.9, -4.2);                      // lobby display wall
-    label('RN 101 接待', { size: 56 }, 0, 3, -4.2);
+    label('RN 101 接待', { size: 56 }, 0, 3, -4.2, 'reception');
     out.slots['lobby-display'] = { x: 0, y: 1.9, z: -4.1 };
     bk.box(6, 0.02, 5, 0xe9e4da, -6.5, 0.01, 4);                       // waiting area rug
     sofa(-8, 5.5, 0); sofa(-4.8, 5.5, 0); sofa(-10, 3, Math.PI / 2);
@@ -193,9 +194,9 @@ export function buildFloor(id, ctx) {
     bk.geo(new THREE.RingGeometry(1.25, 1.65, S(24), 1, Math.PI * 1.15, Math.PI * 0.7), 0xd9c7a7, { x: 0, y: 0.81, z: 0.2, rx: -Math.PI / 2 });
     bk.box(3.4, 1.6, 0.08, 0x212529, 0, 1.9, -1.4);
     out.slots['wall-display'] = { x: 0, y: 1.9, z: -1.3 };
-    label('NOVA 指揮台', { size: 56 }, 0, 3.05, -1.4);
+    label('NOVA 指揮台', { size: 56 }, 0, 3.05, -1.4, 'nova-desk');
     for (const seat of ['CLAUDE', 'CODEX', 'MAYA', 'DOT', 'MUSE']) { const p = PLACES[seat]; deskStatic(SEAT_COLOR[seat], p.x, p.z, p.rot); }
-    glassRoom(8.5, 5.5, 6, 5, '會議室');
+    glassRoom(8.5, 5.5, 6, 5, '會議室', 'meeting');
     bk.geo(new THREE.CylinderGeometry(1.3, 1.3, 0.06, S(24)), 0xd9c7a7, { x: 8.5, y: 0.74, z: 5.5 });
     bk.box(0.12, 0.72, 0.12, 0x55585e, 8.5, 0.36, 5.5);
     for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; bk.box(0.45, 0.5, 0.45, 0x3d4350, 8.5 + Math.cos(a) * 1.8, 0.25, 5.5 + Math.sin(a) * 1.8); }
@@ -232,14 +233,14 @@ export function buildFloor(id, ctx) {
     for (const x of [-1.4, 1.4]) bk.box(0.08, 0.72, 1.1, 0x55585e, x, 0.36, -3);
     bk.box(0.6, 0.08, 0.6, 0x212529, 0, 0.5, -1.9); bk.box(0.6, 0.6, 0.1, 0x212529, 0, 0.85, -1.6);
     bk.box(0.9, 0.5, 0.05, 0x2b2f36, 0, 1.15, -3.3);
-    label('RIVER 董事長', { size: 56 }, 0, 2.6, -3);
+    label('RIVER 董事長', { size: 56 }, 0, 2.6, -3, 'chairman');
     bk.box(4.5, 1.6, 0.08, 0x343a40, 0, 1.6, -8.8);                   // gallery wall
     out.slots['gallery-wall'] = { x: 0, y: 1.6, z: -8.7 };
     bk.box(4, 0.8, 0.5, 0x6b5b45, -7, 0.4, -8.5);                      // credenza
     sofa(-6, 3, 0); sofa(-2.5, 3, 0);
     bk.geo(new THREE.CylinderGeometry(0.7, 0.7, 0.4, S(16)), 0xd9c7a7, { x: -4.2, y: 0.2, z: 1.8 });
     bk.box(7, 0.02, 6, 0xe9e4da, -4.2, 0.01, 2.4);
-    glassRoom(5, 3, 7, 6, '接待與簡報');
+    glassRoom(5, 3, 7, 6, '接待與簡報', 'briefing');
     plant(-11, 7); plant(11, 7);
   } else throw new Error(`unknown floor ${id}`);
 

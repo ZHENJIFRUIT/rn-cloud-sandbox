@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildFloor, disposeTree, visibleStats, TONE, GREY, PLACES } from './build.mjs';
 import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from './floors.mjs';
 import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
-import { ASSET_FILES, FLOOR_AT, GLB_SEATS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
+import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
 import { frameFor } from './frame.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
@@ -101,6 +101,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       dropMeshes(f.replaceable);       // the built-in furniture goes; lift frame, labels, figures and hit proxies stay
       f.group.add(baked);
       f.asset = baked;
+      for (const [tag, pos] of Object.entries(GLB_LABELS[id] ?? {})) f.labels[tag]?.position.set(...pos); // labels follow their furniture
       if (id === '2F') { seatOnDesks(f); dressSeats(f); applyModel(); }
     }).catch((e) => fallback(file, { reason: `ERROR ${e?.message ?? e}` }));
     if (id !== 'ext' && !facade.gltf && !facade.pending) facade.pending = assets.load(ASSET_FILES.ext); // figure bodies need the facade file too
