@@ -11,7 +11,9 @@
 //   duty records and work-check use CLAUDE_CODE_REMOTE_SESSION_ID; --session cannot override it.
 //   quota  --seat SEAT                                   → exit 0 if the free REST quota is above the floor, else 4
 //   lint-public  --file F                                → exit 0 if F is safe for the public board, else 7
-//   check-outputs --dir D --event E                      → exit 0 if D/drafts/E/* is within the output limits, else 7
+//   check-outputs --dir D --event E [--kind K]           → exit 0 if D/drafts/E/* is within the output limits, else 7
+//                                                          (RN-INFRA-013: svg-artwork / 3d-scene are checked by content)
+//   work-check ... --dir D                               → also checks D/drafts/<claimed event>/* for the CLAIMED kind
 //   check-dev-diff --base B                              → exit 0 if HEAD's change against origin/B avoids denied paths
 //                                                          (RN-INFRA-014 dev-task: no ledger, STOP, intake/, duty/, .github/), else 7
 // Gate, in this order, at start, after every network call and immediately before every write:
@@ -130,6 +132,19 @@ export function listFiles(dir, base = dir) {
   });
 }
 
+// drafts/<event>/* under dir → checkOutputs (text kinds) or the content-aware art check (RN-INFRA-013 kinds).
+async function outputsFor(dir, ev, kind) {
+  let files;
+  try {
+    files = listFiles(join(dir, 'drafts', ev)).map((f) => ({ ...f, path: `drafts/${ev}/${f.path}` }));
+  } catch { return { ok: false, errs: ['NO_OUTPUT'] }; }
+  const { RENDER_KINDS } = await import('./art-duty.mjs');
+  if (!kind || !Object.hasOwn(RENDER_KINDS, kind)) return checkOutputs(files, ev);
+  for (const f of files) if (Number.isFinite(f.size) && f.size <= 8_000_000) f.bytes = readFileSync(join(dir, f.path));
+  const { checkArtOutputs } = await import('./art/art-outputs.mjs');
+  return checkArtOutputs(files, ev, kind);
+}
+
 function main(argv) {
   const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
   const out = (o) => { process.stdout.write(`${JSON.stringify(o)}\n`); process.exit(o.code ?? (o.ok ? 0 : 2)); };
@@ -139,9 +154,9 @@ function main(argv) {
     const r = lintPublic(text); out({ ...r, code: r.ok ? 0 : 7 });
   }
   if (cmd === 'check-outputs') {
-    const ev = arg('--event'); let files;
-    try { files = listFiles(join(arg('--dir'), 'drafts', ev)).map((f) => ({ ...f, path: `drafts/${ev}/${f.path}` })); } catch { out({ ok: false, code: 7, errs: ['NO_OUTPUT'] }); }
-    const r = checkOutputs(files, ev); out({ ...r, code: r.ok ? 0 : 7 });
+    const ev = arg('--event');
+    outputsFor(arg('--dir'), ev, arg('--kind')).then((r) => out({ ...r, code: r.ok ? 0 : 7 }));
+    return;
   }
   if (cmd === 'check-dev-diff') {
     const base = arg('--base');
@@ -201,7 +216,11 @@ function main(argv) {
     } catch { out({ ok: false, code: 3, reason: 'LEDGER_UNREADABLE' }); }
     auth = gate();
     if (auth.mode !== 'duty') out({ ok: false, code: 3, reason: 'DUTY_REQUIRED' });
-    out(authorizeClaim(ledger, id, seat, clock(), auth.grant, runtimeSession));
+    const claim = authorizeClaim(ledger, id, seat, clock(), auth.grant, runtimeSession);
+    if (!claim.ok || !argv.includes('--dir')) out(claim);
+    // The output check uses the kind and event recorded in the claim, never a caller-supplied kind.
+    outputsFor(arg('--dir'), claim.eventId, claim.kind).then((r) => out(r.ok ? { ...claim, outputs: r } : { ok: false, code: 7, reason: 'OUTPUT_REJECTED', errs: r.errs }));
+    return;
   }
   let comment; let inbox;
   try {

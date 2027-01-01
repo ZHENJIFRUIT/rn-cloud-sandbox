@@ -1,0 +1,31 @@
+{
+  "format": "rn-art-render/1",
+  "renderer": "rn-art-render/1 (three r171 GLTFExporter + rn software raster)",
+  "task": "RN101-ART-002",
+  "title": "RN 101 HQ signboard",
+  "author": "MAYA",
+  "original": true,
+  "source": {
+    "file": "scene.json",
+    "sha256": "1c39bc6b7d1d1553c4264284cf556e532ac0b525029a00695db96f734c7ba133",
+    "bytes": 5339
+  },
+  "outputs": {
+    "scene.glb": {
+      "sha256": "ef90d0c4e982d24ca4a47edcb653e373cf5346443499741b2890110873b679db",
+      "bytes": 87332,
+      "nodes": 21,
+      "meshes": 21,
+      "animations": 1
+    },
+    "preview.png": {
+      "sha256": "f58c3986b0a082fb104d4b7fa1d711caf1b03ea92f541c731d1aecfd47976c9b",
+      "bytes": 21741,
+      "width": 640,
+      "height": 480
+    }
+  },
+  "triangles": 2122,
+  "externalResources": 0,
+  "license": "Original work for RN 101; no third-party model, texture, image or font. three.js r171 (MIT) is the renderer only."
+}

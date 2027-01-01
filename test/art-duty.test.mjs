@@ -55,7 +55,7 @@ test('RN SELECT paused by grant: outreach and social kinds refused when the gran
   const now = '2027-02-01T00:00:00Z';
   assert.equal(prepareDutyDispatch(pre(now, { kind: SOCIAL_KIND, taskId: 'RN-SELECT-SOCIAL-001', channel: 'facebook', refComment: STANDING_APPROVAL, subject: undefined })).ok, false);
   assert.equal(prepareDutyDispatch(pre(now, { kind: OUTREACH_KIND, taskId: 'RN-SELECT-0001-IMAGE-001', productId: 'RS-0001', refComment: OUTREACH_APPROVAL, subject: undefined })).ok, false);
-  assert.deepEqual(STANDING_KINDS_MAYA.slice(-3), ART_KINDS);
+  assert.deepEqual(STANDING_KINDS_MAYA.slice(2), [...ART_KINDS, 'svg-artwork', '3d-scene']);
   assert.equal(dutyState({ ...grant, kinds: ['generate-image'] }, 'MAYA', now).open, false);
 });
 

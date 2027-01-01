@@ -12,6 +12,15 @@ export const ART_KINDS = ['character-design', 'interior-design', 'visual-assets'
 export const ART_OPERATION = 'prepare-original-design-spec';
 export const ART_TARGET = 'RN101-HQ';
 export const ART_TASK_RE = /^RN101-ART-\d{3}$/;
+// RN-INFRA-013: production kinds. MAYA writes a safe SVG (svg-artwork) or a declarative scene JSON (3d-scene) that the
+// trusted renderer turns into GLB + PNG. Each kind has its own operation, deliverable and defining instruction.
+export const RENDER_INSTRUCTION = '8277043787';
+export const RENDER_KINDS = { 'svg-artwork': { operation: 'produce-original-svg', deliverable: 'svg' },
+  '3d-scene': { operation: 'produce-original-3d-scene', deliverable: 'scene-3d' } };
+const KIND_SCOPE = (kind) => (Object.hasOwn(RENDER_KINDS, kind)
+  ? { ...RENDER_KINDS[kind], ref: RENDER_INSTRUCTION }
+  : { operation: ART_OPERATION, deliverable: 'text-spec', ref: ART_INSTRUCTION });
+export const ALL_ART_KINDS = [...ART_KINDS, ...Object.keys(RENDER_KINDS)];
 const SUBJECT_RE = /^subject: [A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 
 // Exact seven-line dispatch body:
@@ -23,20 +32,22 @@ const SUBJECT_RE = /^subject: [A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 //   subject: <ASCII label, ≤ 40 chars>
 //   ref-comment: 8275426272
 export function artScope(comment, parsed, grant) {
-  if (!ART_KINDS.includes(parsed.kind)) return { ok: true };
+  if (!ALL_ART_KINDS.includes(parsed.kind)) return { ok: true };
+  const k = KIND_SCOPE(parsed.kind);
   const fail = { ok: false, code: 7, reason: 'INVALID_ART_SCOPE', eventId: parsed.eventId };
   const lines = liveLines(comment.body).filter((l) => l.trim());
   if (parsed.seat !== 'MAYA' || grant?.mode !== 'standing' || grant.approval !== STANDING_APPROVAL
       || !ART_TASK_RE.test(parsed.taskId) || lines.length !== 7
       || comment.body.split('\n').filter((l) => l.trim()).length !== 7
       || lines[0] !== `【NOVA｜DISPATCH｜${parsed.taskId}】`
-      || lines[2] !== `target: ${ART_TARGET}` || lines[3] !== `operation: ${ART_OPERATION}`
-      || lines[4] !== 'deliverable: text-spec' || !SUBJECT_RE.test(lines[5])
-      || lines[6] !== `ref-comment: ${ART_INSTRUCTION}`) return fail;
-  return { ok: true, operation: ART_OPERATION, subject: lines[5].slice(9), refComment: ART_INSTRUCTION };
+      || lines[2] !== `target: ${ART_TARGET}` || lines[3] !== `operation: ${k.operation}`
+      || lines[4] !== `deliverable: ${k.deliverable}` || !SUBJECT_RE.test(lines[5])
+      || lines[6] !== `ref-comment: ${k.ref}`) return fail;
+  return { ok: true, operation: k.operation, subject: lines[5].slice(9), refComment: k.ref };
 }
 
-export function artDispatchLines({ taskId, subject }) {
-  if (!ART_TASK_RE.test(taskId ?? '') || typeof subject !== 'string' || !SUBJECT_RE.test(`subject: ${subject}`)) return null;
-  return [`target: ${ART_TARGET}`, `operation: ${ART_OPERATION}`, 'deliverable: text-spec', `subject: ${subject}`, `ref-comment: ${ART_INSTRUCTION}`];
+export function artDispatchLines({ taskId, subject, kind = 'character-design' }) {
+  if (!ALL_ART_KINDS.includes(kind) || !ART_TASK_RE.test(taskId ?? '') || typeof subject !== 'string' || !SUBJECT_RE.test(`subject: ${subject}`)) return null;
+  const k = KIND_SCOPE(kind);
+  return [`target: ${ART_TARGET}`, `operation: ${k.operation}`, `deliverable: ${k.deliverable}`, `subject: ${subject}`, `ref-comment: ${k.ref}`];
 }

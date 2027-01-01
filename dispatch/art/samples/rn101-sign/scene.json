@@ -1,0 +1,465 @@
+{
+ "format": "rn-art-scene/1",
+ "title": "RN 101 HQ signboard",
+ "task": "RN101-ART-002",
+ "author": "MAYA",
+ "original": true,
+ "background": "#e9eef5",
+ "camera": {
+  "position": [
+   1.2,
+   2.0,
+   5.2
+  ],
+  "target": [
+   0.3,
+   1.3,
+   0
+  ],
+  "fov": 45
+ },
+ "light": {
+  "ambient": 0.45,
+  "direction": [
+   0.4,
+   0.8,
+   0.6
+  ],
+  "intensity": 0.8
+ },
+ "materials": {
+  "floor": {
+   "color": "#c9d2dc"
+  },
+  "metal": {
+   "color": "#5b6470",
+   "metalness": 0.6,
+   "roughness": 0.4
+  },
+  "navy": {
+   "color": "#1f3a5f"
+  },
+  "gold": {
+   "color": "#e3a72f"
+  },
+  "cream": {
+   "color": "#f6f1e4"
+  },
+  "glow": {
+   "color": "#fff4c2",
+   "emissive": "#ffcc55"
+  },
+  "teal": {
+   "color": "#2a9d8f"
+  },
+  "skin": {
+   "color": "#f2c9a0"
+  }
+ },
+ "objects": [
+  {
+   "id": "floor",
+   "shape": "plane",
+   "size": [
+    8,
+    6
+   ],
+   "material": "floor"
+  },
+  {
+   "id": "post-l",
+   "shape": "cylinder",
+   "size": [
+    0.06,
+    0.06,
+    2.2
+   ],
+   "segments": 12,
+   "position": [
+    -1.4,
+    1.1,
+    0
+   ],
+   "material": "metal"
+  },
+  {
+   "id": "post-r",
+   "shape": "cylinder",
+   "size": [
+    0.06,
+    0.06,
+    2.2
+   ],
+   "segments": 12,
+   "position": [
+    1.4,
+    1.1,
+    0
+   ],
+   "material": "metal"
+  },
+  {
+   "id": "board",
+   "shape": "box",
+   "size": [
+    3.2,
+    1.1,
+    0.12
+   ],
+   "position": [
+    0,
+    1.75,
+    0
+   ],
+   "material": "navy"
+  },
+  {
+   "id": "stripe",
+   "shape": "box",
+   "size": [
+    3.0,
+    0.08,
+    0.02
+   ],
+   "position": [
+    0,
+    1.35,
+    0.07
+   ],
+   "material": "gold"
+  },
+  {
+   "id": "r-stem",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.6,
+    0.03
+   ],
+   "position": [
+    -1.15,
+    1.8,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "r-top",
+   "shape": "box",
+   "size": [
+    0.3,
+    0.08,
+    0.03
+   ],
+   "position": [
+    -1.0,
+    2.06,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "r-mid",
+   "shape": "box",
+   "size": [
+    0.3,
+    0.08,
+    0.03
+   ],
+   "position": [
+    -1.0,
+    1.8,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "r-side",
+   "shape": "box",
+   "size": [
+    0.08,
+    0.3,
+    0.03
+   ],
+   "position": [
+    -0.86,
+    1.93,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "r-leg",
+   "shape": "box",
+   "size": [
+    0.08,
+    0.32,
+    0.03
+   ],
+   "position": [
+    -0.93,
+    1.63,
+    0.075
+   ],
+   "rotation": [
+    0,
+    0,
+    28
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "n-l",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.6,
+    0.03
+   ],
+   "position": [
+    -0.6,
+    1.8,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "n-r",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.6,
+    0.03
+   ],
+   "position": [
+    -0.28,
+    1.8,
+    0.075
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "n-d",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.66,
+    0.03
+   ],
+   "position": [
+    -0.44,
+    1.8,
+    0.075
+   ],
+   "rotation": [
+    0,
+    0,
+    28
+   ],
+   "material": "cream"
+  },
+  {
+   "id": "one-a",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.6,
+    0.03
+   ],
+   "position": [
+    0.15,
+    1.8,
+    0.075
+   ],
+   "material": "gold"
+  },
+  {
+   "id": "zero",
+   "shape": "torus",
+   "size": [
+    0.2,
+    0.045
+   ],
+   "segments": 24,
+   "position": [
+    0.55,
+    1.8,
+    0.08
+   ],
+   "scale": [
+    0.75,
+    1.4,
+    1
+   ],
+   "material": "gold"
+  },
+  {
+   "id": "one-b",
+   "shape": "box",
+   "size": [
+    0.09,
+    0.6,
+    0.03
+   ],
+   "position": [
+    0.95,
+    1.8,
+    0.075
+   ],
+   "material": "gold"
+  },
+  {
+   "id": "lamp",
+   "shape": "sphere",
+   "size": [
+    0.1
+   ],
+   "segments": 16,
+   "position": [
+    0,
+    2.45,
+    0.1
+   ],
+   "material": "glow"
+  },
+  {
+   "id": "fig-body",
+   "shape": "capsule",
+   "size": [
+    0.22,
+    0.45
+   ],
+   "segments": 16,
+   "position": [
+    2.3,
+    0.5,
+    0.6
+   ],
+   "material": "teal"
+  },
+  {
+   "id": "fig-head",
+   "shape": "sphere",
+   "size": [
+    0.2
+   ],
+   "segments": 20,
+   "position": [
+    0,
+    0.55,
+    0
+   ],
+   "parent": "fig-body",
+   "material": "skin"
+  },
+  {
+   "id": "fig-arm",
+   "shape": "capsule",
+   "size": [
+    0.06,
+    0.3
+   ],
+   "segments": 8,
+   "position": [
+    0.27,
+    0.1,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    -30
+   ],
+   "parent": "fig-body",
+   "material": "teal"
+  },
+  {
+   "id": "fig-cap",
+   "shape": "cone",
+   "size": [
+    0.16,
+    0.18
+   ],
+   "segments": 16,
+   "position": [
+    0,
+    0.24,
+    0
+   ],
+   "parent": "fig-head",
+   "material": "gold"
+  }
+ ],
+ "animations": [
+  {
+   "name": "wave",
+   "duration": 2,
+   "tracks": [
+    {
+     "target": "fig-arm",
+     "property": "rotation",
+     "times": [
+      0,
+      0.5,
+      1,
+      1.5,
+      2
+     ],
+     "values": [
+      [
+       0,
+       0,
+       -30
+      ],
+      [
+       0,
+       0,
+       -120
+      ],
+      [
+       0,
+       0,
+       -90
+      ],
+      [
+       0,
+       0,
+       -120
+      ],
+      [
+       0,
+       0,
+       -30
+      ]
+     ]
+    },
+    {
+     "target": "lamp",
+     "property": "scale",
+     "times": [
+      0,
+      1,
+      2
+     ],
+     "values": [
+      [
+       1,
+       1,
+       1
+      ],
+      [
+       1.25,
+       1.25,
+       1.25
+      ],
+      [
+       1,
+       1,
+       1
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

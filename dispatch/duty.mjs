@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { baseChecks, liveLines, taipeiDay } from './protocol.mjs';
 import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachScope } from './merchant-outreach.mjs';
 import { STANDING_APPROVAL, SOCIAL_KIND, socialScope } from './standing-duty.mjs';
-import { ART_KINDS, artScope } from './art-duty.mjs';
+import { ALL_ART_KINDS, artScope } from './art-duty.mjs';
 import { CLAUDE_STANDING_APPROVAL, STANDING_KINDS_CLAUDE, claudeStandingScope, workBranch } from './claude-standing.mjs';
 
 export const DUTY_MAX_DAYS = 7;
@@ -31,7 +31,7 @@ export const DUTY_WRITE_MARGIN_MIN = 5;
 export const MIN_REST_REMAINING = 200;
 // Standing MAYA whitelist: RN-INFRA-011 kinds plus RN-INFRA-012 art kinds. The canonical grant names the subset
 // actually enabled (RN SELECT kinds stay out of it while RN SELECT is paused).
-export const STANDING_KINDS_MAYA = [OUTREACH_KIND, SOCIAL_KIND, ...ART_KINDS];
+export const STANDING_KINDS_MAYA = [OUTREACH_KIND, SOCIAL_KIND, ...ALL_ART_KINDS];
 // RN-INFRA-014: the same standing architecture for CLAUDE, with its own Owner approval and development whitelist.
 export const STANDING = {
   MAYA: { approval: STANDING_APPROVAL, kinds: STANDING_KINDS_MAYA },

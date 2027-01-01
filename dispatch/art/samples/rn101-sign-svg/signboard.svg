@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-label="RN 101 HQ signboard (original)">
+  <title>RN 101 HQ signboard</title>
+  <desc>Original work by MAYA for RN 101. No third-party artwork, logo or font file.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9eef5"/>
+      <stop offset="1" stop-color="#c9d2dc"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#27476f"/>
+      <stop offset="1" stop-color="#1f3a5f"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="800" height="400" fill="url(#sky)"/>
+  <rect x="150" y="190" width="14" height="190" fill="#5b6470"/>
+  <rect x="636" y="190" width="14" height="190" fill="#5b6470"/>
+  <rect x="100" y="70" width="600" height="180" rx="18" fill="url(#panel)" stroke="#e3a72f" stroke-width="6"/>
+  <circle cx="400" cy="52" r="14" fill="#fff4c2" stroke="#e3a72f" stroke-width="3"/>
+  <g fill="#f6f1e4">
+    <path d="M170 110 h34 c26 0 42 14 42 36 c0 16 -9 28 -24 33 l30 41 h-30 l-27 -38 h-0 v38 h-25 z M195 131 v30 h8 c12 0 18 -5 18 -15 c0 -10 -6 -15 -18 -15 z"/>
+    <path d="M270 110 h24 l44 66 v-66 h25 v110 h-24 l-44 -66 v66 h-25 z"/>
+  </g>
+  <g fill="#e3a72f">
+    <rect x="420" y="110" width="26" height="110" rx="4"/>
+    <ellipse cx="510" cy="165" rx="38" ry="55" fill="none" stroke="#e3a72f" stroke-width="24"/>
+    <rect x="576" y="110" width="26" height="110" rx="4"/>
+  </g>
+  <rect x="130" y="232" width="540" height="6" rx="3" fill="#e3a72f"/>
+  <text x="400" y="300" font-family="sans-serif" font-size="26" font-weight="bold" fill="#1f3a5f" text-anchor="middle">AI HEADQUARTERS</text>
+</svg>

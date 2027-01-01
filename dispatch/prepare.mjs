@@ -4,7 +4,7 @@
 import { decideDuty, dutyState, lintPublic, quotaOk } from './duty.mjs';
 import { STANDING_APPROVAL, SOCIAL_KIND } from './standing-duty.mjs';
 import { OUTREACH_APPROVAL, OUTREACH_KIND, outreachTaskId } from './merchant-outreach.mjs';
-import { ART_KINDS, artDispatchLines } from './art-duty.mjs';
+import { ALL_ART_KINDS, artDispatchLines } from './art-duty.mjs';
 import { DEV_KIND, devDispatchLines } from './claude-standing.mjs';
 
 export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, channel, refComment, subject, base,
@@ -30,8 +30,8 @@ export function prepareDutyDispatch({ eventId, seat, kind, taskId, productId, ch
   } else if (kind === SOCIAL_KIND) {
     if (seat !== 'MAYA' || channel !== 'facebook' || refComment !== STANDING_APPROVAL || !/^RN-SELECT-SOCIAL-\d{3}$/.test(taskId) || productId !== undefined) return fail('INVALID_SOCIAL_SCOPE');
     lines.push('target: RN-SELECT','operation: prepare-original-social-post', 'channel: facebook', 'ref-comment: '+STANDING_APPROVAL);
-  } else if (ART_KINDS.includes(kind)) {
-    const art = seat === 'MAYA' && productId === undefined && channel === undefined && refComment === undefined ? artDispatchLines({ taskId, subject }) : null;
+  } else if (ALL_ART_KINDS.includes(kind)) {
+    const art = seat === 'MAYA' && productId === undefined && channel === undefined && refComment === undefined ? artDispatchLines({ taskId, subject, kind }) : null;
     if (!art) return fail('INVALID_ART_SCOPE');
     lines.push(...art);
   } else if (kind === DEV_KIND) {
