@@ -2,7 +2,7 @@
   "seat": "MAYA",
   "approvedBy": "NOVA",
   "approval": "8273459174",
-  "activates": "2027-01-01T12:31:31Z",
+  "activates": "2027-01-01T12:39:43Z",
   "expires": null,
   "kinds": [
     "character-design",
@@ -12,7 +12,7 @@
     "3d-scene"
   ],
   "dailyTasks": 4,
-  "revoked": true,
+  "revoked": false,
   "mode": "standing",
-  "generation": "b79ca43c1d9e3018ddd46a474bcdff28"
+  "generation": "17302183974444082b316aaeeb84f70a"
 }
