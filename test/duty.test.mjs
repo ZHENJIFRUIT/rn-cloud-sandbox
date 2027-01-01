@@ -158,7 +158,9 @@ test('STOP order: global STOP, then seat STOP, then grant; an unreadable canonic
   const WIN = { approvedBy: 'NOVA', opens: at(0), closes: at(120), allow: { MAYA: ['D-20260301-099'] }, order: ['D-20260301-099'] };
   assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'present', grant: { ...GRANT, revoked: true } }, win: WIN }).reason, 'DUTY_REVOKED', 'an invalid grant never falls back to the window');
   assert.equal(authState({ seat: 'MAYA', now: at(1), stop: go, grantRead: { state: 'absent' }, win: WIN }).reason, 'NO_DUTY', 'MAYA grant deletion cannot reopen a previous window');
-  assert.equal(authState({ seat: 'CLAUDE', now: at(1), stop: go, grantRead: { state: 'absent' }, win: null }).reason, 'NO_WINDOW', 'CLAUDE stays stopped without a window');
+  assert.equal(authState({ seat: 'CLAUDE', now: at(1), stop: go, grantRead: { state: 'absent' }, win: null }).reason, 'NO_DUTY', 'CLAUDE stays stopped without a grant');
+  const WINC = { ...WIN, allow: { CLAUDE: ['D-20260301-099'] } };
+  assert.equal(authState({ seat: 'CLAUDE', now: at(1), stop: go, grantRead: { state: 'absent' }, win: WINC }).reason, 'NO_DUTY', 'RN-INFRA-014: an old window never reopens CLAUDE');
 });
 
 test('readGrant: 404 → absent; content decoded; junk → BAD; other errors throw (caller: STOP)', () => {
