@@ -98,16 +98,18 @@ export function disposeTree(root) {
 export function buildFloor(id, ctx) {
   const { THREE } = ctx;
   const S = (n) => segs(ctx.tier, n);
-  const bk = baker(THREE), glass = baker(THREE);
+  const bk = baker(THREE), glass = baker(THREE), fixed = baker(THREE), plate = baker(THREE);
   const group = new THREE.Group();
   group.name = id;
-  const out = { id, group, seats: null, doors: null, slots: {} };
+  // replaceable: built-in furniture meshes a loaded MAYA model takes over; sign: the built-in exterior plate; the lift
+  // frame (fixed) and every label stay.
+  const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null };
   const lambert = (o = {}) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
   const label = (t, o, x, y, z) => { const s = ctx.label(t, o); s.position.set(x, y, z); group.add(s); return s; };
 
   const lift = () => {
     const { x, z } = LIFT_POS;
-    bk.box(2.2, 2.8, 0.3, 0x868e96, x, 1.4, z);
+    fixed.box(2.2, 2.8, 0.3, 0x868e96, x, 1.4, z);
     const dm = new THREE.MeshLambertMaterial({ color: 0xced4da });
     const dl = new THREE.Mesh(new THREE.BoxGeometry(0.86, 2.3, 0.05), dm), dr = new THREE.Mesh(new THREE.BoxGeometry(0.86, 2.3, 0.05), dm);
     dl.position.set(x - 0.45, 1.2, z + 0.17); dr.position.set(x + 0.45, 1.2, z + 0.17);
@@ -166,8 +168,10 @@ export function buildFloor(id, ctx) {
     bk.box(0.2, 3.2, 0.2, 0x343a40, -2.8, 1.6, 11.8); bk.box(0.2, 3.2, 0.2, 0x343a40, 2.8, 1.6, 11.8);
     bk.box(2.6, 2.6, 0.12, 0x1c2128, 0, 1.3, 9.12);
     // Signage position about 6 m above ground (placeholder plate with the building name).
-    bk.box(10, 1.3, 0.25, 0x212529, 0, 6, 9.2);
-    label('RN 101', { size: 80, w: 512, bg: 'rgba(33,37,41,0.0)', color: '#ffd43b' }, 0, 6, 9.42).scale.multiplyScalar(0.9);
+    plate.box(10, 1.3, 0.25, 0x212529, 0, 6, 9.2);
+    const plateLabel = label('RN 101', { size: 80, w: 512, bg: 'rgba(33,37,41,0.0)', color: '#ffd43b' }, 0, 6, 9.42);
+    plateLabel.scale.multiplyScalar(0.9);
+    out.sign.push(plateLabel);
     for (const x of [-9, 9]) { bk.geo(new THREE.ConeGeometry(1.1, 3, S(10)), 0x2f9e44, { x, y: 1.5, z: 13 }); }
   } else if (id === '1F') {
     shell('RN 101｜1F 接待大廳');
@@ -241,7 +245,14 @@ export function buildFloor(id, ctx) {
 
   const solid = bk.mesh(lambert());
   group.add(solid);
-  if (!glass.empty) group.add(glass.mesh(lambert({ transparent: true, opacity: id === 'ext' ? 0.3 : 0.22, depthWrite: false })));
+  if (id !== 'ext') out.replaceable.push(solid);
+  if (!glass.empty) {
+    const gm = glass.mesh(lambert({ transparent: true, opacity: id === 'ext' ? 0.3 : 0.22, depthWrite: false }));
+    group.add(gm);
+    if (id !== 'ext') out.replaceable.push(gm);
+  }
+  if (!fixed.empty) { out.fixed = fixed.mesh(lambert()); group.add(out.fixed); }
+  if (!plate.empty) { const pm = plate.mesh(lambert()); group.add(pm); out.sign.push(pm); }
   return out;
 }
 

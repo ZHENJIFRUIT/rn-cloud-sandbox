@@ -5,6 +5,8 @@
 // Per device (iPhone-sized 390×844, desktop 1280×800): the scene starts (WebGL), starts on the exterior; 2F shows six figures and six status boxes; 3F/1F buttons switch floors;
 // banner says 真實資料 (or 無資料 when no source was readable) and never 模擬; ?sim=1 says 模擬; tapping a figure
 // opens its status sheet; an area button moves the camera; frame rate is reported (software GL: indicative only).
+// RN-OFFICE-004: the MAYA GLBs must load on each floor (draw calls ≤ 150); the only tolerated 404 is office/app/snapshot.json
+// (by design → live GitHub read, whose source label must be on screen); any other 404, HTTP error or page error fails.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,17 +25,32 @@ await new Promise((r) => sock.addEventListener('open', r));
 let id = 0;
 const pending = new Map();
 const errors = [];
+// The one documented 404: office/app/snapshot.json is not in the repository by design, so the page falls back to a live
+// read of the public GitHub repo. It is recorded apart and allowed only for exactly that URL; any other 404 (or any
+// HTTP error, console error or exception) is a failure.
+const KNOWN_404 = /\/office\/app\/snapshot\.json(?:\?.*)?$/;
+const known404 = [];
 sock.addEventListener('message', (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
   if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails?.exception?.description ?? d.params.exceptionDetails?.text);
-  if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(d.params.entry.text);
+  if (d.method === 'Network.responseReceived') {
+    const { status, url } = d.params.response;
+    if (status === 404 && KNOWN_404.test(url)) known404.push(url);
+    else if (status >= 400) errors.push(`HTTP ${status} ${url}`);
+  }
+  if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') {
+    const e = d.params.entry;
+    // Chrome logs the 404 above as a console error that names the URL; that one line is the known case.
+    if (/404/.test(e.text) && KNOWN_404.test(e.url ?? '')) return;
+    errors.push(e.text);
+  }
 });
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
 const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
 async function ready() { for (let i = 0; i < 40; i++) { if (await evalJs(`!!window.__rn101?.model?.() && document.getElementById('banner').textContent !== '載入中…'`)) { await sleep(1500); return; } await sleep(500); } }
 async function shot(name) { const s = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(outDir, `${name}.png`), Buffer.from(s.result.data, 'base64')); }
-await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
+await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable'); await send('Network.enable');
 await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Taipei' });
 
 const probe = `(() => { const s = window.__rn101?.stats?.(); const m = window.__rn101?.model?.();
@@ -64,7 +81,13 @@ for (const d of devices) {
   const r = await evalJs(probe);
   await shot(`${d.name}-2F`);
   const real = /^(真實資料|無資料)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
+  // The data source shown on screen must be the live read of the public repo (the snapshot file is absent by design).
+  const sourceShown = r.banner.includes('瀏覽器即時讀取公開 GitHub');
   results.push({ check: `${d.name} real`, ...r, ok: r.webgl && r.figures === 6 && r.labels === 6 && r.labelsShown >= 5 && real && !r.overflow && r.minButton >= 44 });
+  results.push({ check: `${d.name} data source is the live public GitHub read; the only 404 is snapshot.json`, sourceShown, known404: known404.length, ok: sourceShown && known404.every((u) => KNOWN_404.test(u)) });
+  // RN-OFFICE-004: the MAYA models are loaded (verified), the figures wear the facade bodies, no fallback note is shown.
+  const a2 = await evalJs('(() => { const s = __rn101.stats(); return { assets: s.assets, floorAsset: s.floorAsset, dressed: s.figuresDressed, note: !document.getElementById("assetnote").hidden }; })()');
+  results.push({ check: `${d.name} 2F uses the MAYA floor and figures`, ...a2, ok: a2.assets.failed.length === 0 && a2.floorAsset['2F'] === true && a2.floorAsset.ext === true && a2.dressed === 6 && !a2.note });
   const picked = await evalJs(tapSeat('CLAUDE'));
   await sleep(300); await shot(`${d.name}-sheet`);
   results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
@@ -72,7 +95,7 @@ for (const d of devices) {
     await evalJs(`document.querySelector('#views button[data-v="${v}"]').click()`);
     await sleep(1200); await shot(`${d.name}-${v}`);
     const st = await evalJs('__rn101.stats()');
-    results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, ok: st.view === v && st.sceneTriangles <= 60000 });
+    results.push({ check: `${d.name} floor ${v}`, view: st.view, built: st.built, sceneTriangles: st.sceneTriangles, sceneCalls: st.sceneCalls, asset: st.floorAsset[v], ok: st.view === v && st.sceneTriangles <= 60000 && st.sceneCalls <= 150 && st.floorAsset[v] === true });
   }
   await send('Page.navigate', { url: `${base}?sim=1` });
   await ready();

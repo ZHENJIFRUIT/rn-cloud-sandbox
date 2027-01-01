@@ -35,3 +35,7 @@ body.lab-off #labels { visibility: hidden; } /* hidden, not display:none, so lab
 body.lab-off #hint { display: none; }
 #views button[aria-pressed=true] { background: #1f2328; color: #fff; border-color: #1f2328; }
 #views { justify-content: center; }
+/* RN-OFFICE-004: one small line when a MAYA model could not be loaded and the built-in model is shown. */
+#assetnote { position: fixed; left: 8px; top: calc(env(safe-area-inset-top) + 46px); z-index: 2; font-size: 11px; color: #57606a;
+  background: rgba(255,255,255,0.85); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+#assetnote[hidden] { display: none; }

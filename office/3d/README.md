@@ -39,3 +39,21 @@ node office/3d/scripts/check3d.mjs /tmp/rn101-shots    # 模擬 iPhone 390×844 
 - 租戶隔離（MUSE 研究）未開始。
 - 執行中降到 low 時 antialias 無法在既有 WebGL context 關閉（瀏覽器限制），其餘（像素比、段數）會生效。
 - 真機（iPhone／Intel MacBook Air）效能未驗證；3 秒 FPS 降級閾值需實機調校。
+
+## MAYA models (RN-OFFICE-004)
+
+`lib/assets.mjs` loads the four GLBs in `assets/` with the vendored `GLTFLoader`, only names listed in `assets/MANIFEST.json`:
+the file is fetched as an `ArrayBuffer`, its size and sha256 (`crypto.subtle`) must equal the manifest, and a GLB with any
+`uri` is refused, before it is parsed. Any failure (or no `crypto.subtle`) is final for the session — no retry — keeps the
+built-in geometry and shows one line, 「素材未載入，使用內建模型」, in the corner.
+
+- Exterior: `sign-*` nodes of `facade-sign-staff.glb` replace the built-in sign plate.
+- 1F / 2F / 3F: `lobby.glb`, `staff-floor.glb`, `chairman-office.glb` are fetched the first time that floor is entered and
+  replace the floor's built-in furniture (merged per material, so a floor stays under 150 draw calls). The lift frame, floor
+  labels and tap areas stay. Disposing a floor disposes its GLB geometry and materials.
+- 2F figures wear the `*-body` subtrees of the facade file at their desks. Motion, the half-transparent 未知 state, the STOP
+  marker and the status sheet are the existing status-driven code; GLB animation clips are never played.
+- Camera defaults come from the screen aspect ratio (`lib/frame.mjs`): portrait phones pull back so the furniture takes
+  at least 60 % of the width; the exterior view always shows the whole building.
+- `scripts/check3d.mjs` tolerates exactly one 404 — `office/app/snapshot.json`, absent by design (live GitHub read) — and
+  requires the on-screen source 「瀏覽器即時讀取公開 GitHub」.

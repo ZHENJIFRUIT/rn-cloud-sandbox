@@ -6,6 +6,8 @@ import { VIEW_IDS, VIEW_LABEL, KEY_TO_VIEW } from './lib/floors.mjs';
 import { fromSnapshot, simulate } from './lib/model.mjs';
 import { project, assertPublicSafe, collectionHealth, SCHEMA } from '../app/lib/core.mjs';
 import { collect } from '../app/lib/github.mjs';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const SIM = new URLSearchParams(location.search).get('sim') === '1';
@@ -34,9 +36,17 @@ async function loadSnapshot() {
   } catch { return null; }
 }
 
+// MAYA GLB works: only files listed in assets/MANIFEST.json, size + sha256 checked before parsing, failures final.
+// Any failure keeps the built-in model and shows one small line in the corner.
+const assets = createAssetLoader({
+  fetchFn: (u, init) => fetch(u, init),
+  subtle: globalThis.crypto?.subtle,
+  parse: (buf) => new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej)),
+});
+function assetFallback() { const n = $('assetnote'); n.textContent = FALLBACK_NOTE; n.hidden = false; }
 let office;
 try {
-  office = createOffice($('c'), { onPick: (seat) => showSheet(seat) });
+  office = createOffice($('c'), { onPick: (seat) => showSheet(seat), assets, onAssetFallback: assetFallback });
 } catch (e) {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
   throw e;

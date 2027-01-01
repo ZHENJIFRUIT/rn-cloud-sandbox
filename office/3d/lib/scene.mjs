@@ -3,17 +3,14 @@
 // No shadows on any tier; the quality tier (lib/tier.mjs) sets pixel ratio, antialias and circle detail.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildFloor, disposeTree, visibleStats, TONE, GREY, PLACES } from './build.mjs';
 import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from './floors.mjs';
 import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
+import { ASSET_FILES, FLOOR_AT, GLB_SEATS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
+import { frameFor } from './frame.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
-// Camera presets per view, relative to the floor base height (exterior: ground).
-const PRESET = {
-  ext: { pos: [0, 9, 42], target: [0, 5, 0], maxDist: 80 },
-  floor: { pos: [0, 17, 15], target: [0, 0.8, 0], maxDist: 40 },
-};
-
 function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255,0.92)', w = 512 } = {}) {
   const c = document.createElement('canvas');
   c.width = w; c.height = size * 1.6;
@@ -29,7 +26,7 @@ function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255
   return s;
 }
 
-export function createOffice(canvas, { onPick, search = location.search } = {}) {
+export function createOffice(canvas, { onPick, search = location.search, assets = null, onAssetFallback = null } = {}) {
   const traits = {
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemory: navigator.deviceMemory, // undefined on Safari/Firefox: then only the other traits count
@@ -52,13 +49,14 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
 
   const nav = createNav();
   const floors = {};          // id → buildFloor() result (ext always; 1F..3F while built)
-  const assets = new Map();   // slot → Object3D (RN-OFFICE-004 interface; nothing is loaded here)
+  const slotAssets = new Map(); // slot → Object3D (attached by mountAsset)
+  const facade = { gltf: null, pending: null }; // facade-sign-staff: sign (exterior) + figure bodies (2F)
   let lastModel = null;
   let handoffs = [];
   const ctx = () => ({ THREE, tier, label: textSprite });
 
   function mountAssets(f) {
-    for (const [slot, o] of assets) {
+    for (const [slot, o] of slotAssets) {
       const p = f.slots[slot];
       if (p && !o.parent) { o.position.set(p.x, p.y, p.z); f.group.add(o); }
     }
@@ -71,15 +69,76 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
     scene.add(f.group);
     floors[id] = f;
     mountAssets(f);
-    if (id === '2F') applyModel();
+    if (id === '2F') { dressSeats(f); applyModel(); }
+    requestAssets(id, f);
     return f;
   }
   function drop(id) {
     const f = floors[id];
     if (!f) return;
-    for (const o of assets.values()) if (o.parent === f.group) f.group.remove(o); // assets outlive the floor
+    for (const o of slotAssets.values()) if (o.parent === f.group) f.group.remove(o); // slot assets outlive the floor
     disposeTree(f.group);
     delete floors[id];
+  }
+
+  // ---- MAYA GLB works (RN-OFFICE-004). Loaded on demand, verified by the loader; any failure keeps the built-in
+  // geometry. Nothing is fetched here: the loader does it (lib/assets.mjs) and remembers failures.
+  const fallback = (file, r) => { if (onAssetFallback) onAssetFallback(file, r.reason); };
+  function dropMeshes(list) {
+    for (const o of list) { o.removeFromParent(); o.geometry?.dispose?.(); for (const m of [].concat(o.material ?? [])) { m.map?.dispose?.(); m.dispose?.(); } }
+    list.length = 0;
+  }
+  function requestAssets(id, f) {
+    if (!assets) return;
+    const file = ASSET_FILES[id];
+    assets.load(file).then((r) => {
+      if (!r.ok) { fallback(file, r); return; }
+      if (floors[id] !== f) return; // the floor was disposed while the file was loading
+      if (id === 'ext') { facade.gltf = r.gltf; placeSign(f); if (floors['2F']) { dressSeats(floors['2F']); applyModel(); } return; }
+      const baked = bakeMerged(THREE, mergeGeometries, r.gltf.scene);
+      const at = FLOOR_AT[id];
+      baked.position.set(at.x, at.y, at.z); baked.rotation.y = at.ry;
+      dropMeshes(f.replaceable);       // the built-in furniture goes; lift frame, labels, figures and hit proxies stay
+      f.group.add(baked);
+      f.asset = baked;
+      if (id === '2F') { seatOnDesks(f); dressSeats(f); applyModel(); }
+    }).catch((e) => fallback(file, { reason: `ERROR ${e?.message ?? e}` }));
+    if (id !== 'ext' && !facade.gltf && !facade.pending) facade.pending = assets.load(ASSET_FILES.ext); // figure bodies need the facade file too
+    if (id === '2F' && facade.pending) facade.pending.then((r) => { if (r.ok && floors['2F'] === f) { facade.gltf = r.gltf; dressSeats(f); applyModel(); } });
+  }
+  // staff-floor.glb has its own desks: the six seat groups move onto them (status logic, picking and labels follow).
+  function seatOnDesks(f) {
+    for (const [seat, o] of Object.entries(f.seats ?? {})) {
+      const p = GLB_SEATS[seat];
+      if (!p) continue;
+      o.group.position.set(p.x, 0, p.z); o.group.rotation.y = 0;
+      o.fig.position.z = seat === 'NOVA' ? 0.9 : 1.0;
+      if (p.screen) { o.screen.position.set(0, p.screen.y, p.screen.z); o.screen.scale.x = p.screen.sx; } else o.screen.position.set(0, 0.9, -0.17);
+    }
+  }
+  function placeSign(f) {
+    if (!facade.gltf || f.signAsset) return;
+    const sign = buildSign(THREE, mergeGeometries, facade.gltf.scene);
+    dropMeshes(f.sign);                 // built-in plate and its label
+    f.group.add(sign);
+    f.signAsset = sign;
+  }
+  // 2F figures: the `<seat>-body` subtree from the facade GLB replaces the primitive body, head and arms in place. The
+  // marker, STOP sign, status colours and all motion stay the existing, status-driven code; the GLB's own animation
+  // clips (glow, waiting) are never played — no animation player exists in this code.
+  function dressSeats(f) {
+    if (!facade.gltf || !f.seats) return;
+    for (const [seat, o] of Object.entries(f.seats)) {
+      if (o.dressed) continue;
+      const b = cloneBody(THREE, facade.gltf.scene, seat);
+      if (!b || !b.head || !b.armL || !b.armR) continue; // incomplete model → keep the built-in figure
+      const u = o.fig.userData;
+      for (const part of [...o.fig.children]) if (part !== u.marker) { o.fig.remove(part); part.traverse((x) => { x.geometry?.dispose?.(); for (const m of [].concat(x.material ?? [])) m.dispose?.(); }); }
+      o.fig.add(b.node);
+      const mat = b.node.material ?? b.materials[0];
+      Object.assign(u, { body: b.node, head: b.head, armL: b.armL, armR: b.armR, bodyMat: mat, color: mat.color.getHex(), baseY: b.node.position.y, armRest: -1.1, fade: b.materials });
+      o.dressed = true;
+    }
   }
   const seatsNow = () => floors['2F']?.seats ?? {};
 
@@ -100,13 +159,13 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
     if (camera.position.y < base + 0.6) camera.position.y = base + 0.6; // never below the floor
   };
 
-  // Portrait phones see a narrow slice of the floor: pull the camera back along its view line.
+  // Default camera per view from the screen aspect (lib/frame.mjs): the main subject fills a set share of the width,
+  // so a portrait iPhone pulls back / widens the fov instead of leaving wide empty margins.
+  const aspectNow = () => (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
   const presetFor = (view) => {
-    const pr = view === 'ext' ? PRESET.ext : PRESET.floor, base = floorBase(view);
-    const p = new THREE.Vector3(pr.pos[0], pr.pos[1] + base, pr.pos[2]), t = new THREE.Vector3(pr.target[0], pr.target[1] + base, pr.target[2]);
-    const aspect = (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
-    const k = aspect < 0.8 ? Math.min(1.7, 0.95 / Math.max(aspect, 0.4)) : 1;
-    return { pos: t.clone().add(p.sub(t).multiplyScalar(k)), target: t, maxDist: pr.maxDist * (k > 1 ? k : 1) };
+    const fr = frameFor(view, aspectNow()), base = floorBase(view);
+    const t = new THREE.Vector3(fr.target[0], fr.target[1] + base, fr.target[2]);
+    return { pos: t.clone().addScaledVector(new THREE.Vector3(...fr.dir), fr.dist), target: t, maxDist: fr.maxDist, fov: fr.fov };
   };
   let fly = null;
   function setVisible(view) {
@@ -121,6 +180,7 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
     setVisible(r.view);
     const pr = presetFor(r.view);
     controls.maxDistance = pr.maxDist;
+    camera.fov = pr.fov; camera.updateProjectionMatrix();
     fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
     if (instant) { nav.tick(TRANSITION_TOTAL_MS); fly.t = 1; }
     return true;
@@ -136,7 +196,7 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    camera.fov = w / h < 0.8 ? 62 : 45;
+    camera.fov = frameFor(nav.current, w / h).fov;
     camera.updateProjectionMatrix();
   }
   addEventListener('resize', resize);
@@ -170,7 +230,7 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
       const u = o.fig.userData;
       u.bodyMat.color.setHex(s.anim === 'unknown' ? GREY : u.color);
       // Unknown = half transparent and still; nothing else is ever faded.
-      u.bodyMat.transparent = s.anim === 'unknown'; u.bodyMat.opacity = s.anim === 'unknown' ? 0.5 : 1; u.bodyMat.needsUpdate = true;
+      for (const fm of u.fade ?? [u.bodyMat]) { fm.transparent = s.anim === 'unknown'; fm.opacity = s.anim === 'unknown' ? 0.5 : 1; fm.needsUpdate = true; }
       u.marker.material.color.setHex(TONE[s.tone] ?? TONE.unknown);
       o.stopSign.visible = s.stopped;
       if (o.screen) o.screen.material.color.setHex(s.anim === 'working' ? 0x74c0fc : s.anim === 'unknown' || s.anim === 'stopped' ? 0x1a1d22 : 0x495057);
@@ -185,11 +245,12 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
     for (const o of Object.values(seats)) {
       const u = o.fig.userData;
       const k = t + o.phase;
-      u.body.position.y = 0.78; u.head.rotation.y = 0; u.armL.rotation.x = -1.1; u.armR.rotation.x = -1.1; u.marker.visible = true;
+      const y0 = u.baseY ?? 0.78, a0 = u.armRest ?? -1.1;
+      u.body.position.y = y0; u.head.rotation.y = 0; u.armL.rotation.x = a0; u.armR.rotation.x = a0; u.marker.visible = true;
       switch (o.anim) {
-        case 'working': u.armL.rotation.x = -1.1 + Math.sin(k * 14) * 0.18; u.armR.rotation.x = -1.1 - Math.sin(k * 14) * 0.18; u.body.position.y = 0.78 + Math.abs(Math.sin(k * 7)) * 0.01; break;
+        case 'working': u.armL.rotation.x = a0 + Math.sin(k * 14) * 0.18; u.armR.rotation.x = a0 - Math.sin(k * 14) * 0.18; u.body.position.y = y0 + Math.abs(Math.sin(k * 7)) * 0.01; break;
         case 'waiting': u.head.rotation.y = Math.sin(k * 1.5) * 0.6; u.marker.scale.setScalar(1 + Math.sin(k * 5) * 0.25); break;
-        case 'idle': u.body.position.y = 0.78 + Math.sin(k * 1.2) * 0.012; break;
+        case 'idle': u.body.position.y = y0 + Math.sin(k * 1.2) * 0.012; break;
         case 'alert': u.marker.visible = Math.sin(k * 8) > -0.2; u.head.rotation.y = Math.sin(k * 3) * 0.25; break;
         default: break; // stopped / unknown: still
       }
@@ -281,12 +342,15 @@ export function createOffice(canvas, { onPick, search = location.search } = {}) 
       pixelRatio: renderer.getPixelRatio(), tier, tierReason: pick.reason, tierForced: pick.forced, degraded: degradeReason,
       view: nav.current, phase: nav.phase, built: nav.built, figures: Object.keys(seatsNow()).length,
       handoffsAnimated: nav.current === '2F' ? handoffs.length : 0,
+      assets: assets ? assets.status() : { loaded: [], failed: [] },
+      floorAsset: Object.fromEntries(Object.entries(floors).map(([k, f]) => [k, !!(f.asset || f.signAsset)])),
+      figuresDressed: Object.values(seatsNow()).filter((o) => o.dressed).length,
       anim: Object.fromEntries(Object.entries(seatsNow()).map(([k, o]) => [k, o.anim])),
     };
   };
   // RN-OFFICE-004 hook: attach an already loaded Object3D (e.g. a MAYA GLB) to a named slot. Nothing is fetched here.
   function mountAsset(slot, obj) {
-    assets.set(slot, obj);
+    slotAssets.set(slot, obj);
     for (const f of Object.values(floors)) mountAssets(f);
   }
   return { update, focus: goTo, anchors, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
