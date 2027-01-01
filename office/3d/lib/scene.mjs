@@ -8,7 +8,7 @@ import { buildFloor, disposeTree, visibleStats, TONE, GREY, PLACES } from './bui
 import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from './floors.mjs';
 import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
 import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
-import { frameFor } from './frame.mjs';
+import { frameFor, LABEL_MARGIN } from './frame.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
 function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255,0.92)', w = 512 } = {}) {
@@ -350,6 +350,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     if (!f || nav.current === 'ext') return null;
     camera.updateMatrixWorld(); camera.updateProjectionMatrix();
     const bb = new THREE.Box3().setFromObject(f.group), p = new THREE.Vector3();
+    bb.min.z -= LABEL_MARGIN; // the lift label is a camera-facing sprite the box does not contain
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) {
       p.set(x, y, z).project(camera); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);

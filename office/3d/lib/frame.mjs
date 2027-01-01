@@ -42,6 +42,10 @@ export const BOX = {
   },
   fillW: 0.96, fillH: 0.92,
 };
+// The lift label is a camera-facing sprite (2.5 m wide) beside the lift frame; the fit box grows by its reach on the
+// screen-right (-z) side so the label is never clipped (RN-OFFICE-005 review).
+export const LABEL_MARGIN = 2.4;
+export const fitBox = (b) => ({ ...b, z0: b.z0 - LABEL_MARGIN });
 const centre = (b) => [(b.x0 + b.x1) / 2, b.hgt / 2, (b.z0 + b.z1) / 2];
 // Screen extent (fractions of the screen width / height, centred) of a box seen from `dist` along unit `dir` at `target`.
 export function projectBox(box, { dir, target, dist, fov }, aspect) {
@@ -60,7 +64,7 @@ export function projectBox(box, { dir, target, dist, fov }, aspect) {
 }
 // Smallest distance at which the box fits (width ≤ fillW, height ≤ fillH, nothing past the screen edge).
 export function portraitFrame(view, aspect, model) {
-  const box = (model ? BOX.model : BOX.builtin)[view] ?? BOX.model['2F'];
+  const box = fitBox((model ? BOX.model : BOX.builtin)[view] ?? BOX.model['2F']);
   const fov = PORTRAIT_FLOOR_FOV, base = len(PORTRAIT_DIR), dir = PORTRAIT_DIR.map((x) => x / base), target = centre(box);
   const fits = (dist) => { const p = projectBox(box, { dir, target, dist, fov }, aspect); return p.wShare <= BOX.fillW && p.hShare <= BOX.fillH && p.maxAbsX <= 0.98 && p.maxAbsY <= 0.96; };
   let lo = 3, hi = 200;

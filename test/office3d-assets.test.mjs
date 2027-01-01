@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, webcrypto } from 'node:crypto';
 import * as THREE from '../office/3d/vendor/three/three.module.min.js';
 import { GLB_LABELS, createAssetLoader, inspectGlb, bakeMerged, cloneBody, buildSign, ASSET_FILES, FLOOR_AT, GLB_SEATS, SIGN_AT, MAX_GLB_BYTES } from '../office/3d/lib/assets.mjs';
-import { frameFor, widthShare, projectBox, BOX, PORTRAIT_ASPECT } from '../office/3d/lib/frame.mjs';
+import { frameFor, widthShare, projectBox, fitBox, BOX, PORTRAIT_ASPECT } from '../office/3d/lib/frame.mjs';
 import { createNav } from '../office/3d/lib/floors.mjs';
 import { buildFloor, PLACES } from '../office/3d/lib/build.mjs';
 
@@ -241,7 +241,7 @@ test('camera framing (RN-OFFICE-005): portrait turns the floors 90Â° and fills â
       assert.ok(Math.abs(p.dir[0]) > 0.3 && Math.abs(p.dir[2]) < 1e-9, `${v}: camera turned about y`);
       assert.ok(p.dir[1] > l.dir[1], `${v}: higher elevation in portrait`);
       assert.ok(Math.abs(Math.hypot(...p.dir) - 1) < 1e-9);
-      const box = (model ? BOX.model : BOX.builtin)[v];
+      const box = fitBox((model ? BOX.model : BOX.builtin)[v]);
       const pr = projectBox(box, p, portrait);
       assert.ok(pr.wShare >= 0.6, `${v} model=${model} width ${pr.wShare}`);
       assert.ok(pr.hShare >= 0.5, `${v} model=${model} height ${pr.hShare}`);
@@ -259,7 +259,7 @@ test('camera framing (RN-OFFICE-005): portrait turns the floors 90Â° and fills â
   // the mounted model is framed tighter than the built-in shell
   assert.ok(frameFor('1F', portrait, { model: true }).dist < frameFor('1F', portrait).dist);
   // a narrow phone is still uncropped (aspect 0.38)
-  for (const v of ['1F', '2F', '3F']) { const p = frameFor(v, 0.38, { model: true }), pr = projectBox(BOX.model[v], p, 0.38); assert.ok(pr.maxAbsX <= 1 && pr.maxAbsY <= 1); }
+  for (const v of ['1F', '2F', '3F']) { const p = frameFor(v, 0.38, { model: true }), pr = projectBox(fitBox(BOX.model[v]), p, 0.38); assert.ok(pr.maxAbsX <= 1 && pr.maxAbsY <= 1); }
   const src = readFileSync('office/3d/lib/scene.mjs', 'utf8');
   assert.match(src, /frameFor\(view, aspectNow\(\), \{ model: !!floors\[view\]\?\.asset \}\)/, 'framing follows whether the model is mounted');
   assert.match(src, /refit\(id\); \/\/ the mounted model/, 'a model mounted after entering tightens the view unless the visitor moved the camera');
