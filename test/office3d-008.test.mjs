@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { makeClient, collect, CACHE_PREFIX } from '../office/app/lib/github.mjs';
 import { makeEtagStore, PREFIX, MAX_ENTRY, MAX_TOTAL } from '../office/app/lib/etagstore.mjs';
 import { REUSE_MS, reusable, readAgeText, taipeiClock, saveRead, loadRead } from '../office/app/lib/reuse.mjs';
-import { project, assertPublicSafe } from '../office/app/lib/core.mjs';
+import { project, assertPublicSafe, STALE_MIN } from '../office/app/lib/core.mjs';
 import { testSources, TEST_NOW } from '../office/fixtures/test-sources.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
@@ -124,12 +124,13 @@ test('collect(): a second full read with unchanged data is all 304 and 0 × 200'
   assert.equal(b.rate.calls, a.rate.calls);
 });
 
-test('5-minute reuse: inside 5 minutes no request is needed, after that a read is due', () => {
+test('15-minute reuse (= stale threshold): inside 15 minutes no request is needed, after that a read is due', () => {
   const t0 = Date.parse('2027-01-01T06:00:00Z');
-  assert.equal(REUSE_MS, 300_000);
+  assert.equal(REUSE_MS, 900_000);
+  assert.equal(REUSE_MS, STALE_MIN * 60_000, 'reuse window is tied to the stale threshold');
   assert.equal(reusable(new Date(t0).toISOString(), t0 + 60_000), true);
-  assert.equal(reusable(new Date(t0).toISOString(), t0 + 299_999), true);
-  assert.equal(reusable(new Date(t0).toISOString(), t0 + 300_000), false);
+  assert.equal(reusable(new Date(t0).toISOString(), t0 + 899_999), true);
+  assert.equal(reusable(new Date(t0).toISOString(), t0 + 900_000), false);
   assert.equal(reusable(new Date(t0).toISOString(), t0 - 1), false, 'a future time is not trusted');
   assert.equal(reusable('garbage', t0), false);
 });

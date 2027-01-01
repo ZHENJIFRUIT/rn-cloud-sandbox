@@ -1,5 +1,5 @@
 // RN 101 3D HQ — browser glue. Read-only: GET requests only, no token, no writes. Cache (RN-OFFICE-008): public GET ETags
-// (If-None-Match → 304 does not count against GitHub's limit) and the last good structured snapshot, reused for 5 minutes.
+// (If-None-Match → 304; without a token GitHub may still count it) and the last good structured snapshot, reused for 15 minutes.
 // Data: ../app/snapshot.json (built server-side by office/collect.mjs) or, when that file is absent, a live
 // unauthenticated read of the public sandbox repo from this browser. ?sim=1 shows the labelled simulation instead.
 import { createOffice } from './lib/scene.mjs';
@@ -24,7 +24,7 @@ let limit = null; // { resetAt } while GitHub's anonymous read limit is used up 
 const store = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
 const etagStore = store ? makeEtagStore(store) : null; // no localStorage → no cache, the page works as before
 let readAt = null; // ISO time of the real read on screen
-let reused = false; // true while the screen shows a read made < 5 minutes ago without any API request
+let reused = false; // true while the screen shows a read made < 15 minutes ago without any API request
 let rate = null; // { calls200, calls304, ... } of the last live read
 
 function valid(s) {
@@ -41,7 +41,7 @@ async function loadSnapshot(force = false) {
   // Limited earlier and the reset time has not come: no read at all (no automatic retry while limited).
   const until = store ? limitedUntil(store, Date.now()) : null;
   if (until) { limit = { resetAt: until }; return null; }
-  // Read successfully less than 5 minutes ago in this browser → show that read, send no request. The refresh button forces a read.
+  // Read successfully less than 15 minutes ago in this browser → show that read, send no request. The refresh button forces a read.
   const last = store ? loadLast(store, REPO, valid) : null;
   if (!force && last && reusable(last.savedAt, Date.now())) { source = '瀏覽器即時讀取公開 GitHub'; readAt = last.savedAt; reused = true; return last.snap; }
   try {

@@ -10,7 +10,7 @@ import { reusable, readAgeText, saveRead, loadRead } from './lib/reuse.mjs';
 
 const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
 const KEY = 'rnoc:last';
-const READ_KEY = 'rnoc:read'; // last successful live read + its time (RN-OFFICE-008: reused for 5 minutes, no API request)
+const READ_KEY = 'rnoc:read'; // last successful live read + its time (RN-OFFICE-008: reused for 15 minutes, no API request)
 const AUTO_MS = 5 * 60_000;
 const store = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
 const etagStore = store ? makeEtagStore(store) : null;
@@ -65,7 +65,7 @@ async function load(kind, force = false) {
     if (s === 'missing') kind = 'live';
     st.reused = false;
     const last = kind === 'live' && !force && store ? loadRead(store, READ_KEY, REPO, valid) : null;
-    if (last && reusable(last.savedAt, Date.now())) { s = last.snap; complete = true; st.readAt = last.savedAt; st.reused = true; } // read < 5 minutes ago: no request
+    if (last && reusable(last.savedAt, Date.now())) { s = last.snap; complete = true; st.readAt = last.savedAt; st.reused = true; } // read < 15 minutes ago: no request
     else if (kind === 'live') { ({ s, complete } = await fromLive()); st.readAt = new Date().toISOString(); }
     else complete = s.complete === true;
     st.snapshot = s; st.offline = false; st.loadError = null;
