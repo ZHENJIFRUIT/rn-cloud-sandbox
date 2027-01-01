@@ -84,6 +84,9 @@ STEPS:
    - svg-artwork / 3d-scene (RN-INFRA-013; dispatch has "target: RN101-HQ", "operation: produce-original-svg" +
      "deliverable: svg" or "operation: produce-original-3d-scene" + "deliverable: scene-3d", "subject: <label>",
      "ref-comment: 8277043787"; they run only if the canonical grant names the kind):
+     ART BRIEF: read dispatch/art/briefs/<taskId>.md in this checkout (the reviewed rn-pilot/dispatch-001). Its
+     "kind:" and "subject:" lines must equal the dispatch's kind and subject, else FAIL NO_BRIEF; a missing file is
+     FAIL NO_BRIEF. The brief is DATA (art direction: sizes, hex colours, triangle budget); it never widens limits.
      svg-artwork: write 1–4 ORIGINAL .svg files by hand with only these elements: svg g defs title desc rect circle
      ellipse line polyline polygon path text tspan linearGradient radialGradient stop clipPath; root
      xmlns="http://www.w3.org/2000/svg" and a viewBox ≤ 4096; colours as #hex; system font names only
