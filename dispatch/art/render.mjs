@@ -43,7 +43,7 @@ const rad = (v) => v.map((d) => (d * Math.PI) / 180);
 
 export function buildScene(spec) {
   const scene = new THREE.Scene();
-  scene.name = 'rn-art-scene';
+  scene.name = ''; // unnamed root: no object id can collide with it when tracks are bound by name
   const mats = {};
   for (const [name, m] of Object.entries(spec.materials)) {
     mats[name] = new THREE.MeshStandardMaterial({
@@ -184,6 +184,10 @@ export function inspectGlb(bytes) {
   if (!Object.keys(json).every((k) => GLB_KEYS.includes(k))) return bad('GLB_KEYS');
   if (!Array.isArray(json.buffers) || json.buffers.length !== 1 || Object.keys(json.buffers[0]).join() !== 'byteLength') return bad('GLB_EXTERNAL_BUFFER');
   if (JSON.stringify(json).includes('"uri"')) return bad('GLB_URI');
+  const nodes = json.nodes?.length ?? 0;
+  for (const a of json.animations ?? []) {
+    if (!a.channels?.length || a.channels.some((c) => !Number.isInteger(c.target?.node) || c.target.node < 0 || c.target.node >= nodes)) return bad('GLB_ANIMATION_TARGET');
+  }
   return { ok: true, nodes: json.nodes?.length ?? 0, meshes: json.meshes?.length ?? 0, animations: json.animations?.length ?? 0 };
 }
 

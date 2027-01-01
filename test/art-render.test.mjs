@@ -115,6 +115,8 @@ test('scene spec: sample passes; unknown keys, URLs, textures, prototype keys an
     animTimes: mut((s) => { s.animations[0].tracks[0].times = [0, 2, 1, 1.5, 2]; }),
     animLong: mut((s) => { s.animations[0].duration = 600; }),
     animProp: mut((s) => { s.animations[0].tracks[0].property = 'material.map'; }),
+    animHold: mut((s) => { s.animations[0].duration = 10; }), // not representable in glTF keyframes
+    animShort: mut((s) => { s.animations[0].duration = 1.5; }),
     notJson: '{"format":',
     tooBig: JSON.stringify({ ...base, title: 'x', pad: 'a'.repeat(250_000) }),
   };
@@ -137,6 +139,16 @@ test('trusted renderer: deterministic GLB + PNG + manifest; GLB is embedded-only
   for (const f of ['scene.glb', 'preview.png', 'render-manifest.json'])
     assert.equal(sha(readFileSync(here(`dispatch/art/samples/rn101-sign/${f}`))), sha(a.files[f]), `sample ${f}`);
   assert.equal((await renderScene('{"bad":1}')).ok, false);
+  // an object may be called anything valid, including the old root name: its animation keeps its target node
+  const renamed = JSON.parse(SCENE);
+  renamed.objects.find((o) => o.id === 'fig-arm').id = 'rn-art-scene';
+  renamed.animations[0].tracks[0].target = 'rn-art-scene';
+  const rr = await renderScene(JSON.stringify(renamed));
+  assert.equal(rr.ok, true, JSON.stringify(rr.errs));
+  const gb = Buffer.from(rr.files['scene.glb']); const gj = JSON.parse(gb.subarray(20, 20 + gb.readUInt32LE(12)).toString());
+  const arm = gj.nodes.findIndex((n) => n.name === 'rn-art-scene');
+  assert.ok(arm >= 0 && gj.animations[0].channels.some((c) => c.target.node === arm));
+  assert.ok(gj.animations[0].channels.every((c) => Number.isInteger(c.target.node)));
 });
 
 test('GLB inspection refuses external buffers, URIs, images and broken containers', async () => {
@@ -155,6 +167,7 @@ test('GLB inspection refuses external buffers, URIs, images and broken container
   assert.equal(inspectGlb(rebuild({ ...json, buffers: [{ byteLength: 1, uri: 'https://example.test/b.bin' }] })).ok, false);
   assert.equal(inspectGlb(rebuild({ ...json, images: [{ uri: 'x.png' }] })).ok, false);
   assert.equal(inspectGlb(rebuild({ ...json, extensionsUsed: ['KHR_x'] })).ok, false);
+  assert.equal(inspectGlb(rebuild({ ...json, animations: [{ ...json.animations[0], channels: [{ sampler: 0, target: { path: 'rotation' } }] }] })).reason, 'GLB_ANIMATION_TARGET');
   assert.equal(inspectGlb(glb.subarray(0, 40)).ok, false);
   const wrong = Buffer.from(glb); wrong.writeUInt32LE(1, 4);
   assert.equal(inspectGlb(wrong).ok, false);

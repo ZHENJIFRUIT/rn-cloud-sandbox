@@ -102,6 +102,8 @@ export function validateScene(input) {
           !finite(c.duration, 0.1, SCENE_LIMITS.duration) || !Array.isArray(c.tracks) || !c.tracks.length ||
           c.tracks.length > SCENE_LIMITS.tracks) return fail(at);
       names.add(c.name);
+      // glTF stores keyframe times only: the declared duration must be the last keyframe of some track.
+      if (Math.max(...c.tracks.map((t) => (Array.isArray(t?.times) ? t.times.at(-1) : -1))) !== c.duration) return fail(`${at}:DURATION`);
       const seen = new Set();
       c.tracks.forEach((t, k) => {
         const tk = `${at}:TRACK:${k}`;
