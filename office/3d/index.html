@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4WvtBMb/s94Dh3dtB87giUJejATr4xQ4tNJZPO5qdGg='; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>RN 101｜3D AI 總部（開發原型）</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="../app/icon.svg">
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }</script>
+</head>
+<body>
+<header id="bar">
+  <strong>RN 101 3D 總部</strong><span class="tag">開發原型・唯讀</span>
+  <span id="banner" role="status">載入中…</span>
+</header>
+<canvas id="c" aria-label="RN 101 一樓 3D 辦公室：單指旋轉、雙指縮放與移動、點人物看狀態"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<nav id="views" aria-label="前往區域"></nav>
+<section id="sheet" hidden aria-live="polite"></section>
+<div id="hint">單指旋轉・雙指縮放／移動・點人物看證據</div>
+<noscript>需要 JavaScript 與 WebGL。</noscript>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

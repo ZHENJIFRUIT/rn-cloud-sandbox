@@ -30,7 +30,7 @@ jobs:
         if: steps.stop.outputs.stopped == '0'
         run: |
           echo "sha=$GITHUB_SHA"; node --version
-          TZ=UTC node --test test/office.test.mjs test/rnstatus.test.mjs
+          TZ=UTC node --test test/office.test.mjs test/rnstatus.test.mjs test/office3d.test.mjs
       - name: Read-only projection from the real public sources (summary only; no artifact, no deploy)
         if: steps.stop.outputs.stopped == '0'
         env:

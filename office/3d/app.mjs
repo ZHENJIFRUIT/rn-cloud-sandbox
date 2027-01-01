@@ -1,0 +1,114 @@
+// RN 101 3D HQ — browser glue. Read-only: GET requests only, no token, no writes, nothing cached.
+// Data: ../app/snapshot.json (built server-side by office/collect.mjs) or, when that file is absent, a live
+// unauthenticated read of the public sandbox repo from this browser. ?sim=1 shows the labelled simulation instead.
+import { createOffice, VIEWS } from './lib/scene.mjs';
+import { fromSnapshot, simulate } from './lib/model.mjs';
+import { project, assertPublicSafe, collectionHealth, SCHEMA } from '../app/lib/core.mjs';
+import { collect } from '../app/lib/github.mjs';
+
+const REPO = 'ZHENJIFRUIT/rn-cloud-sandbox';
+const SIM = new URLSearchParams(location.search).get('sim') === '1';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let model = null;
+let source = '';
+
+function valid(s) {
+  if (!s || s.schema !== SCHEMA || s.repo !== REPO || !Array.isArray(s.team)) return false;
+  try { return assertPublicSafe(s, REPO); } catch { return false; }
+}
+
+async function loadSnapshot() {
+  try {
+    const res = await fetch('../app/snapshot.json', { cache: 'no-store' });
+    if (res.ok) { const s = await res.json(); if (valid(s)) { source = '伺服器快照'; return s; } }
+  } catch { /* fall through to a live read */ }
+  try {
+    const src = await collect({ repo: REPO });
+    if (!collectionHealth(src).any) return null;
+    const s = project(src, new Date().toISOString());
+    assertPublicSafe(s, REPO);
+    source = '瀏覽器即時讀取公開 GitHub';
+    return s;
+  } catch { return null; }
+}
+
+let office;
+try {
+  office = createOffice($('c'), { onPick: (seat) => showSheet(seat) });
+} catch (e) {
+  $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
+  throw e;
+}
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), model: () => model, focus: (v) => office.focus(v) };
+
+// Area buttons.
+$('views').innerHTML = Object.entries(VIEWS).map(([id, v]) => `<button type="button" data-v="${id}">${esc(v.label)}</button>`).join('');
+$('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) { office.focus(b.dataset.v); $('sheet').hidden = true; } });
+
+// Status boxes follow the figures.
+const labels = {};
+function drawLabels() {
+  if (!model) return;
+  for (const s of model.seats) {
+    if (!labels[s.seat]) { const d = document.createElement('div'); d.className = 'lab'; labels[s.seat] = d; $('labels').append(d); }
+    labels[s.seat].className = `lab t-${s.tone}`;
+    labels[s.seat].innerHTML = `<b>${esc(s.seat)}</b><span class="full"> ${esc(s.work)}${s.stopped ? ' <i>STOP</i>' : ''}</span>${s.stopped ? '<i class="short">■</i>' : ''}`;
+  }
+  const was = document.body.classList.contains('compact');
+  document.body.classList.remove('compact');
+  for (const [k, d] of Object.entries(labels)) fullW[k] = d.offsetWidth;
+  document.body.classList.toggle('compact', was);
+}
+const fullW = {};
+function placeLabels() {
+  requestAnimationFrame(placeLabels);
+  if (!model || document.hidden) return;
+  const a = office.anchors();
+  // Full status boxes when they fit; when any two would overlap (zoomed out, narrow phone) every box shrinks to
+  // name + colour, and the full text comes back on zoom-in or in the tap sheet.
+  const boxes = Object.keys(labels).filter((k) => a[k]?.visible).map((k) => ({ x: a[k].x, y: a[k].y, w: fullW[k] ?? 120 }));
+  const overlap = boxes.some((p, i) => boxes.some((q, j) => j > i && Math.abs(p.x - q.x) < (p.w + q.w) / 2 + 4 && Math.abs(p.y - q.y) < 24));
+  document.body.classList.toggle('compact', overlap);
+  for (const [seat, d] of Object.entries(labels)) {
+    const p = a[seat];
+    d.style.display = p?.visible ? '' : 'none';
+    if (p) d.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -100%)`;
+  }
+}
+requestAnimationFrame(placeLabels);
+
+function showSheet(seat) {
+  const s = model?.seats.find((x) => x.seat === seat);
+  if (!s) return;
+  const hand = model.handoffs.filter((h) => h.to === seat).slice(0, 3);
+  $('sheet').innerHTML = `
+    <button type="button" class="close" aria-label="關閉">×</button>
+    <h2>${esc(s.seat)}<small>｜${esc(s.role)}</small></h2>
+    ${model.mode === 'sim' ? '<p class="sim">模擬模式：不是真實狀態</p>' : ''}
+    <dl>
+      <dt>工作</dt><dd>${esc(s.work)}${s.task ? `（${esc(s.task)}）` : ''}</dd>
+      <dt>STOP</dt><dd>${esc(s.stop)}</dd>
+      <dt>授權</dt><dd>${esc(s.auth)}</dd>
+      <dt>最後活動</dt><dd>${esc(s.last)}</dd>
+      ${s.note ? `<dt>說明</dt><dd>${esc(s.note)}</dd>` : ''}
+    </dl>
+    ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看證據（GitHub）</a></p>` : '<p class="muted">沒有可連結的證據</p>'}
+    ${hand.length ? `<h3>NOVA 交接紀錄</h3><ul>${hand.map((h) => `<li>${esc(h.taskId ?? h.eventId)}${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">派工</a>` : ''}</li>`).join('')}</ul>` : ''}`;
+  $('sheet').hidden = false;
+  $('sheet').querySelector('.close').addEventListener('click', () => { $('sheet').hidden = true; });
+}
+
+async function refresh() {
+  if (SIM) { model = simulate(new Date().toISOString()); source = '模擬'; } else {
+    const snap = await loadSnapshot();
+    model = fromSnapshot(snap, new Date().toISOString());
+  }
+  office.update(model);
+  drawLabels();
+  document.body.classList.toggle('sim', model.mode === 'sim');
+  $('banner').textContent = `${model.banner}${source && model.mode === 'real' ? `｜${source}` : ''}｜${model.globalStop}`;
+}
+await refresh();
+// Snapshot mode re-reads once every 5 minutes while visible; the live path is not repeated (60 requests/hour).
+if (!SIM) setInterval(() => { if (!document.hidden && source === '伺服器快照') refresh(); }, 5 * 60_000);

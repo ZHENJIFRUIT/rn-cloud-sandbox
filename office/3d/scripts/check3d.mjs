@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+// Simulated device check for the 3D HQ (NOT an iPhone acceptance): local headless Chrome over the DevTools
+// protocol with device emulation. Needs the preview server (office/scripts/serve.mjs) and a Chrome binary.
+//   node office/3d/scripts/check3d.mjs <outDir> [baseUrl] [chromePath]
+// Per device (iPhone-sized 390×844, desktop 1280×800): the scene starts (WebGL), six figures and six status boxes,
+// banner says 真實資料 (or 無資料 when no source was readable) and never 模擬; ?sim=1 says 模擬; tapping a figure
+// opens its status sheet; an area button moves the camera; frame rate is reported (software GL: indicative only).
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const [outDir = '.', base = 'http://127.0.0.1:8787/office/3d/', chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] = process.argv.slice(2);
+mkdirSync(outDir, { recursive: true });
+const port = 9341;
+const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'rn101-'))}`, '--no-first-run', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ws;
+for (let i = 0; i < 50 && !ws; i++) { try { const v = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); const page = v.find((t) => t.type === 'page'); if (page) ws = page.webSocketDebuggerUrl; } catch { await sleep(200); } }
+if (!ws) { proc.kill(); console.error('Chrome did not start'); process.exit(2); }
+const sock = new WebSocket(ws);
+await new Promise((r) => sock.addEventListener('open', r));
+let id = 0;
+const pending = new Map();
+const errors = [];
+sock.addEventListener('message', (m) => {
+  const d = JSON.parse(m.data);
+  if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
+  if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails?.exception?.description ?? d.params.exceptionDetails?.text);
+  if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push(d.params.entry.text);
+});
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); sock.send(JSON.stringify({ id: i, method, params })); });
+const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value;
+async function ready() { for (let i = 0; i < 40; i++) { if (await evalJs(`!!window.__rn101?.model?.() && document.getElementById('banner').textContent !== '載入中…'`)) { await sleep(1500); return; } await sleep(500); } }
+async function shot(name) { const s = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(outDir, `${name}.png`), Buffer.from(s.result.data, 'base64')); }
+await send('Page.enable'); await send('Runtime.enable'); await send('Log.enable');
+await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Taipei' });
+
+const probe = `(() => { const s = window.__rn101?.stats?.(); const m = window.__rn101?.model?.();
+  return { webgl: !!s, figures: s?.figures ?? 0, fps: s?.fps ?? 0, calls: s?.calls ?? 0, triangles: s?.triangles ?? 0, pixelRatio: s?.pixelRatio ?? 0,
+    labels: document.querySelectorAll('#labels .lab').length, labelsShown: [...document.querySelectorAll('#labels .lab')].filter((d) => d.style.display !== 'none').length,
+    banner: document.getElementById('banner').textContent, mode: m?.mode ?? null, anim: s?.anim ?? null, handoffsAnimated: s?.handoffsAnimated ?? 0,
+    overflow: document.documentElement.scrollWidth > innerWidth, minButton: Math.min(...[...document.querySelectorAll('#views button')].map((b) => b.getBoundingClientRect().height)) }; })()`;
+// Tap the figure's body (its projected screen position), as a finger would.
+const tapSeat = (seat) => `(() => { const p = window.__rn101.anchors()['${seat}'].body; const c = document.getElementById('c');
+  for (const t of ['pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, bubbles: true, pointerId: 1, isPrimary: true }));
+  return !document.getElementById('sheet').hidden ? document.querySelector('#sheet h2')?.textContent : null; })()`;
+
+const devices = [
+  { name: 'iphone', width: 390, height: 844, dsf: 3, mobile: true, ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
+  { name: 'desktop', width: 1280, height: 800, dsf: 2, mobile: false, ua: null },
+];
+const results = [];
+for (const d of devices) {
+  await send('Emulation.setDeviceMetricsOverride', { width: d.width, height: d.height, deviceScaleFactor: d.dsf, mobile: d.mobile });
+  await send('Emulation.setTouchEmulationEnabled', { enabled: d.mobile });
+  if (d.ua) await send('Emulation.setUserAgentOverride', { userAgent: d.ua });
+  await send('Page.navigate', { url: base });
+  await ready();
+  const r = await evalJs(probe);
+  await shot(`${d.name}-overview`);
+  const real = /^(真實資料|無資料)/.test(r.banner) && !/模擬/.test(r.banner) && r.mode !== 'sim';
+  results.push({ check: `${d.name} real`, ...r, ok: r.webgl && r.figures === 6 && r.labels === 6 && r.labelsShown >= 5 && real && !r.overflow && r.minButton >= 44 });
+  const picked = await evalJs(tapSeat('CLAUDE'));
+  await sleep(300); await shot(`${d.name}-sheet`);
+  results.push({ check: `${d.name} tap CLAUDE`, picked, ok: typeof picked === 'string' && picked.startsWith('CLAUDE') });
+  await evalJs(`document.querySelector('#views button[data-v=desks]').click()`);
+  await sleep(1500); await shot(`${d.name}-desks`);
+  const moved = await evalJs(probe);
+  results.push({ check: `${d.name} area button`, labelsShown: moved.labelsShown, ok: moved.labelsShown >= 4 });
+  await send('Page.navigate', { url: `${base}?sim=1` });
+  await ready();
+  const s = await evalJs(probe);
+  await shot(`${d.name}-sim`);
+  results.push({ check: `${d.name} sim`, banner: s.banner, mode: s.mode, handoffsAnimated: s.handoffsAnimated, ok: s.mode === 'sim' && /^模擬模式/.test(s.banner) && s.handoffsAnimated === 2 });
+}
+results.push({ check: 'no page errors', errors, ok: errors.length === 0 });
+console.log(JSON.stringify(results, null, 1));
+sock.close(); proc.kill();
+process.exit(results.every((r) => r.ok) ? 0 : 1);

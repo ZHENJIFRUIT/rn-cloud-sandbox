@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const PORT = Number(process.argv[2] ?? 8787);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-export const allowed = (p) => /^\/office\/app\/[A-Za-z0-9._/-]*$/.test(p) && !p.includes('..') || p === '/infra/rnstatus.mjs';
+export const allowed = (p) => /^\/office\/(?:app|3d)\/[A-Za-z0-9._/-]*$/.test(p) && !p.includes('..') || p === '/infra/rnstatus.mjs';
 
 createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);

@@ -1,0 +1,121 @@
+// RN101-3D-001 tests: the 3D view model shows only what the snapshot proves; simulation is always labelled.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { fromSnapshot, simulate, SEATS_3D, HANDOFF_ANIM_H } from '../office/3d/lib/model.mjs';
+import { project } from '../office/app/lib/core.mjs';
+import { testSources, TEST_NOW } from '../office/fixtures/test-sources.mjs';
+
+const snap = () => project(testSources(), TEST_NOW);
+const seat = (m, s) => m.seats.find((x) => x.seat === s);
+
+test('six figures always exist; no snapshot → every one 未知, no handoff, mode none', () => {
+  const m = fromSnapshot(null, TEST_NOW);
+  assert.equal(m.mode, 'none');
+  assert.deepEqual(m.seats.map((s) => s.seat), SEATS_3D);
+  assert.ok(m.seats.every((s) => s.anim === 'unknown' && s.work === '未知' && s.stop === '未知'));
+  assert.equal(m.handoffs.length, 0);
+  assert.match(m.banner, /^無資料/);
+});
+
+test('a seat with no data source (MUSE) is 未知 and never animated', () => {
+  const m = fromSnapshot(snap(), TEST_NOW);
+  const muse = seat(m, 'MUSE');
+  assert.equal(muse.anim, 'unknown');
+  assert.equal(muse.work, '未知');
+  assert.match(muse.note, /尚未接入/);
+});
+
+test('work state maps from the snapshot only; unknown/unrecognised state → 未知', () => {
+  const s = snap();
+  for (const m of s.team) { m.stop = { state: 'clear', files: [] }; }
+  s.team.find((m) => m.seat === 'CLAUDE').work = { state: 'claimed', taskId: 'RN-TEST-001' };
+  s.team.find((m) => m.seat === 'CODEX').work = { state: 'bogus' };
+  s.team.find((m) => m.seat === 'DOT').work = { state: 'unknown', note: '沒有可驗證的任務紀錄' };
+  const m = fromSnapshot(s, TEST_NOW);
+  assert.equal(seat(m, 'CLAUDE').anim, 'working');
+  assert.equal(seat(m, 'CLAUDE').task, 'RN-TEST-001');
+  assert.equal(seat(m, 'CODEX').anim, 'unknown');
+  assert.equal(seat(m, 'CODEX').work, '未知');
+  assert.equal(seat(m, 'DOT').anim, 'unknown');
+});
+
+test('STOP wins over work; unreadable STOP is STOP 未知, never 無 STOP', () => {
+  const s = snap();
+  const c = s.team.find((m) => m.seat === 'CLAUDE');
+  c.work = { state: 'claimed', taskId: 'RN-TEST-001' };
+  c.stop = { state: 'stopped_seat', files: [] };
+  const d = s.team.find((m) => m.seat === 'DOT');
+  d.stop = { state: 'weird', files: [] };
+  const m = fromSnapshot(s, TEST_NOW);
+  assert.equal(seat(m, 'CLAUDE').anim, 'stopped');
+  assert.equal(seat(m, 'CLAUDE').stopped, true);
+  assert.equal(seat(m, 'DOT').stop, 'STOP 未知');
+  assert.equal(seat(m, 'DOT').stopped, false);
+});
+
+test('handoffs come only from tasks with a real dispatch link; only recent ones animate', () => {
+  const s = snap();
+  const recent = new Date(Date.parse(TEST_NOW) - 3600_000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const old = new Date(Date.parse(TEST_NOW) - (HANDOFF_ANIM_H + 1) * 3600_000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const D = 'https://github.com/ZHENJIFRUIT/rn-cloud-sandbox/issues/11#issuecomment-9999999999';
+  s.tasks = [
+    { seat: 'MAYA', taskId: 'RN-TEST-101', eventId: 'D-20261220-001', at: recent, dispatchUrl: D },
+    { seat: 'CLAUDE', taskId: 'RN-TEST-102', eventId: 'D-20261220-002', at: old, dispatchUrl: D },
+    { seat: 'CODEX', taskId: 'RN-TEST-103', eventId: null, at: recent, dispatchUrl: null }, // board-only: no handoff
+    { seat: 'DOT', taskId: 'RN-TEST-104', eventId: 'D-20261220-003', at: recent, dispatchUrl: 'https://example.com/x' }, // foreign link
+  ];
+  const m = fromSnapshot(s, TEST_NOW);
+  assert.deepEqual(m.handoffs.map((h) => [h.to, h.animate]), [['MAYA', true], ['CLAUDE', false]]);
+  assert.ok(m.handoffs.every((h) => h.from === 'NOVA'));
+});
+
+test('stale snapshot is labelled; evidence links outside the public repo are dropped', () => {
+  const s = snap();
+  s.team.find((m) => m.seat === 'MAYA').lastActivity = { at: TEST_NOW, url: 'https://evil.example/x', identity: 'LEDGER' };
+  s.team.find((m) => m.seat === 'MAYA').work = { state: 'completed', url: 'javascript:alert(1)' };
+  const later = new Date(Date.parse(TEST_NOW) + 20 * 60_000).toISOString();
+  const m = fromSnapshot(s, later);
+  assert.equal(m.stale, true);
+  assert.match(m.banner, /已過期/);
+  assert.equal(seat(m, 'MAYA').url, null);
+});
+
+test('simulation is labelled on every surface and marked mode sim', () => {
+  const m = simulate(TEST_NOW);
+  assert.equal(m.mode, 'sim');
+  assert.match(m.banner, /^模擬模式/);
+  assert.ok(m.seats.every((s) => s.work.startsWith('模擬') && s.note.includes('模擬')));
+  assert.ok(m.handoffs.every((h) => h.url === null));
+});
+
+test('real model never says 模擬', () => {
+  const m = fromSnapshot(snap(), TEST_NOW);
+  assert.equal(m.mode, 'real');
+  assert.doesNotMatch(JSON.stringify(m), /模擬/);
+});
+
+test('page: CSP hash matches the import map; no remote script, model, texture or font', () => {
+  const html = readFileSync('office/3d/index.html', 'utf8');
+  const map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1];
+  const h = createHash('sha256').update(map).digest('base64');
+  assert.ok(html.includes(`'sha256-${h}'`));
+  assert.doesNotMatch(html, /\b(?:src|href)="https?:/);
+  const files = [];
+  const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } };
+  walk('office/3d');
+  assert.ok(!files.some((f) => /\.(?:glb|gltf|fbx|obj|png|jpe?g|webp|ktx2|woff2?|ttf|otf|mp3|wav)$/i.test(f)), 'no binary assets');
+  for (const f of files.filter((x) => /\.(?:mjs|js)$/.test(x) && !x.includes('/vendor/') && !x.includes('/scripts/'))) {
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /\bimport\s[^;]*from\s+['"]https?:/, f);
+  }
+});
+
+test('vendored three.js is the recorded r171 build with its MIT licence', () => {
+  const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
+  assert.equal(sha('office/3d/vendor/three/three.module.min.js'), '7beca683cc871059d68974082de4a98e3e589ae0c4322f1a22a25954d97552f1');
+  assert.equal(sha('office/3d/vendor/three/three.core.min.js'), 'b54705636e2190fa8b8ccaa7212407340b5b4248a86fda2709a5a15798880b3e');
+  assert.equal(sha('office/3d/vendor/three/addons/controls/OrbitControls.js'), 'ffe21e98ec99e876f1865bfc990d2ad302464f6b400f3295571fa5fc41abddfc');
+  assert.match(readFileSync('office/3d/vendor/three/LICENSE', 'utf8'), /MIT License/);
+});
