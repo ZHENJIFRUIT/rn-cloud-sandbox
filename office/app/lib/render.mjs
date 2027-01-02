@@ -1,6 +1,8 @@
 // RN OWNER CENTER V1.0 — pure HTML rendering (strings in, strings out; testable in Node). Traditional Chinese.
 // Read-only: no view renders a control that posts, approves, spends, writes STOP or runs a task.
 import { STALE_MIN, hasAllSeats } from './core.mjs';
+import { taskCard } from './taskcard.mjs';
+import { cardHtml } from './cardhtml.mjs';
 
 export const VIEWS = [
   { id: 'home', label: '首頁', icon: '⌂' },
@@ -100,7 +102,7 @@ function home(s, st, cur) {
 <section aria-labelledby="h-src" class="card"><h2 id="h-src">資料來源</h2><ul class="src">${srcs}</ul></section>`;
 }
 
-function team(s, cur) {
+function team(s, cur, now) {
   const r = s.repo;
   return s.team.map((m) => {
     const w = m.work;
@@ -111,6 +113,7 @@ function team(s, cur) {
 <dt>工作狀態</dt><dd>${cur ? `${badge(w.state, WORK[w.state])} ${w.taskId || w.eventId ? link(w.url, [w.taskId, w.eventId].filter(Boolean).join('｜'), r) : ''}${w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ''}${m.open > 1 ? `<br>進行中／待接單共 ${m.open} 筆` : ''}` : `${badge('unknown', NOW_UNKNOWN)}`}</dd>
 <dt>STOP</dt><dd>${cur ? `${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}${m.stop.files.length ? `<br><span class="muted">${esc(m.stop.files.map((f) => f.path).join('、'))}</span>` : ''}` : badge('unknown', NOW_UNKNOWN)}</dd>
 <dt>授權</dt><dd>${cur ? `${badge(m.auth.state === 'authorized' ? 'ok' : m.auth.state === 'not_applicable' ? 'na' : m.auth.state === 'unknown' ? 'unknown' : 'stop', AUTH[m.auth.state])} ${esc(REASON[m.auth.reason] ?? m.auth.reason ?? '')}${g ? `<br><span class="muted">${esc(taipei(g.activates))} 至 ${g.expires ? esc(taipei(g.expires)) : '無期限'}（台北），批准 ${esc(g.approval)}</span>` : ''}${m.stop.state.startsWith('stopped') && m.auth.state === 'authorized' ? '<br><strong>STOP 優先：目前不會執行</strong>' : ''}${m.stop.state === 'unknown' ? '<br><strong>STOP 狀態未知：無法確認是否可執行</strong>' : ''}` : badge('unknown', NOW_UNKNOWN)}</dd>
+<dt>任務卡</dt><dd>${cardHtml(taskCard(s, m.seat, now))}</dd>
 <dt>任務時間軸</dt><dd>${timelineHtml(w.timeline, r)}</dd>
 ${relayHtml(m.seat, m.relay, r)}
 <dt>最後活動</dt><dd>${act}</dd>
@@ -143,7 +146,7 @@ export function renderView(view, st) {
   const head = banners(s, st);
   if (!s) return `${head}<section class="card"><h2>尚無資料</h2><p>請按「重新整理」或「即時讀取 GitHub」。</p></section>`;
   const cur = isCurrent(s, st);
-  const body = view === 'team' ? team(s, cur) : view === 'projects' ? projects(s) : view === 'revenue' ? revenue(s) : home(s, st, cur);
+  const body = view === 'team' ? team(s, cur, st.now ?? s.generatedAt) : view === 'projects' ? projects(s) : view === 'revenue' ? revenue(s) : home(s, st, cur);
   return head + body;
 }
 

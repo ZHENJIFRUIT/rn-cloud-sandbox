@@ -12,7 +12,7 @@ const box = (id, x, y, w, h, pri, extra = {}) => ({ id, x, y, w, h, pri, ...extr
 test('floor titles: exact text for 1F / 2F / 3F, none for the exterior or an unknown view', () => {
   assert.equal(floorTitle('1F'), 'RN 101｜1F 接待大廳');
   assert.equal(floorTitle('2F'), 'RN 101｜2F AI 員工辦公區');
-  assert.equal(floorTitle('3F'), 'RN 101｜3F 董事長辦公室');
+  assert.equal(floorTitle('3F'), 'RN 101｜3F MANAGER ROOM');
   assert.equal(floorTitle('ext'), '');
   assert.equal(floorTitle('9F'), '');
   assert.deepEqual(Object.keys(FLOOR_TITLE), ['1F', '2F', '3F']);

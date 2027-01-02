@@ -234,7 +234,7 @@ export function buildFloor(id, ctx) {
     for (const x of [-1.4, 1.4]) bk.box(0.08, 0.72, 1.1, 0x55585e, x, 0.36, -3);
     bk.box(0.6, 0.08, 0.6, 0x212529, 0, 0.5, -1.9); bk.box(0.6, 0.6, 0.1, 0x212529, 0, 0.85, -1.6);
     bk.box(0.9, 0.5, 0.05, 0x2b2f36, 0, 1.15, -3.3);
-    label('RIVER 董事長', { size: 56 }, 0, 2.6, -3, 'chairman', 2);
+    label('MANAGER', { size: 56 }, 0, 2.6, -3, 'chairman', 2);
     bk.box(4.5, 1.6, 0.08, 0x343a40, 0, 1.6, -8.8);                   // gallery wall
     out.slots['gallery-wall'] = { x: 0, y: 1.6, z: -8.7 };
     bk.box(4, 0.8, 0.5, 0x6b5b45, -7, 0.4, -8.5);                      // credenza

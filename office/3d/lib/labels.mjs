@@ -3,7 +3,7 @@
 // screen label pinned to the top-left of the 3D view that follows the current view. The other 3D labels are arranged
 // on the screen each frame: a label whose sight line hits a wall is pulled to the wall face, and overlapping boxes are
 // moved apart in priority order (status box > room name > everything else).
-export const FLOOR_TITLE = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F 董事長辦公室' };
+export const FLOOR_TITLE = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F MANAGER ROOM' };
 // Exterior (and any unknown view): no title.
 export const floorTitle = (view) => FLOOR_TITLE[view] ?? '';
 export const PRI = { status: 3, room: 2, other: 1 };

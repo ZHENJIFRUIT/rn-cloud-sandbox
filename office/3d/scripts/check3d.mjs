@@ -86,7 +86,7 @@ function labelCheck(name, p, view, expectTitle) {
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const o = ratio(all[i], all[j]); if (o > worst) { worst = o; pair = [all[i].text, all[j].text]; } }
   return { check: `${name} ${view} labels`, title: p.title, labels: all.length, three: p.three.length, outside, blocked, worstOverlap: Math.round(worst * 1000) / 1000, pair, ok: p.title === expectTitle && outside.length === 0 && blocked.length === 0 && worst <= 0.2 && p.three.length >= 1 };
 }
-const TITLES = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F 董事長辦公室' };
+const TITLES = { '1F': 'RN 101｜1F 接待大廳', '2F': 'RN 101｜2F AI 員工辦公區', '3F': 'RN 101｜3F MANAGER ROOM' };
 
 // RN-OFFICE-007: no fixed wait for models. After a floor change, poll __rn101.stats() until that floor's model is attached
 // ("loaded") or the loader recorded its file as failed ("failed"); give up after 15 s ("timeout", naming the file).

@@ -10,6 +10,10 @@ import { collect } from '../app/lib/github.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
 import { floorTitle } from './lib/labels.mjs';
+import { taskCard, allCards } from '../app/lib/taskcard.mjs';
+import { cardHtml } from '../app/lib/cardhtml.mjs';
+import { RECEPTION, enter, restore, leave, contactSlots } from './lib/visitor.mjs';
+import { ask, TITLE as NOVA_TITLE, draftState } from './lib/novaboard.mjs';
 import { makeEtagStore } from '../app/lib/etagstore.mjs';
 import { REUSE_MS, reusable, readAgeText } from '../app/lib/reuse.mjs';
 import { detectRateLimit, limitedModel, saveLast, loadLast, rememberLimit, clearLimit, limitedUntil } from './lib/ratelimit.mjs';
@@ -163,6 +167,7 @@ function showSheet(seat) {
       ${s.relay ? `<dt>最後已讀報告</dt><dd>${esc(s.relay.text)}${s.relay.url ? ` <a href="${esc(s.relay.url)}" target="_blank" rel="noopener noreferrer">看板來源</a>` : ''}</dd>` : ''}
       ${s.history ? `<dt>${esc(s.history.label)}</dt><dd>工作：${esc(s.history.work)}｜${esc(s.history.stop)}｜${esc(s.history.auth)}｜最後活動 ${esc(s.history.last)}</dd>` : ''}
     </dl>
+    ${cardHtml(taskCard(lastSnap, seat, new Date().toISOString()))}
     ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看證據（GitHub）</a></p>` : '<p class="muted">沒有可連結的證據</p>'}
     ${hand.length ? `<h3>NOVA 交接紀錄</h3><ul>${hand.map((h) => `<li>${esc(h.taskId ?? h.eventId)}${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">派工</a>` : ''}</li>`).join('')}</ul>` : ''}`;
   $('sheet').hidden = false;
@@ -199,3 +204,36 @@ if (!SIM) {
   setInterval(() => { if (!document.hidden && source === '伺服器快照') refresh(); }, 5 * 60_000);
   setInterval(() => { if (!document.hidden) apply(); }, 60_000);
 }
+
+// RN-OFFICE-011 panels: task cards, visitor, NOVA public-data query, MANAGER contact. Everything is escaped text; nothing is sent anywhere.
+const vstore = (() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })();
+let visitor = vstore ? restore(vstore) : { ok: false };
+function showVisitorTag() {
+  let t = $('vtag');
+  if (!visitor.ok) { t?.remove(); return; }
+  if (!t) { t = document.createElement('div'); t.id = 'vtag'; t.className = 'visitor-tag'; document.body.append(t); }
+  t.textContent = visitor.visitor.label;
+}
+showVisitorTag();
+function panel(html) { $('panel').innerHTML = `<button type="button" class="close" aria-label="關閉">×</button>${html}`; $('panel').hidden = false; $('panel').querySelector('.close').addEventListener('click', () => { $('panel').hidden = true; }); }
+function openPanel(kind) {
+  const nowIso = new Date().toISOString();
+  if (kind === 'cards') return panel(`<h2>任務卡</h2>${allCards(lastSnap, nowIso).map((c) => `<h3>${esc(c.seat)}</h3>${cardHtml(c)}`).join('') || '<p>無資料：所有席位未知。</p>'}`);
+  if (kind === 'manager') return panel(`<h2>MANAGER ROOM 聯絡</h2><dl>${contactSlots().map((s) => `<dt>${esc(s.label)}</dt><dd>${esc(s.text)}</dd>`).join('')}</dl><p class="muted">不收集資料、不寄送；Owner 批准公開客服信箱後才會接通。</p>`);
+  if (kind === 'visitor') {
+    panel(`<h2>訪客入場</h2><p>${esc(RECEPTION.name)}（${esc(RECEPTION.status)}）：${esc(RECEPTION.intro)}</p>
+      ${visitor.ok ? `<p>目前：${esc(visitor.visitor.label)}（僅存在本機分頁）</p><button type="button" class="act" id="vleave">退出並清除</button>` : `<label>暱稱（選填，最多 12 字，請勿填真名或聯絡方式）<input id="vnick" maxlength="12" autocomplete="off"></label><button type="button" class="act" id="venter">入場</button><p id="verr" class="muted"></p>`}
+      <p class="muted">匿名本機原型：不上傳、不計入 AI 席、不跨裝置。</p>`);
+    $('venter')?.addEventListener('click', () => { const r = enter(vstore ?? { setItem() {} }, $('vnick').value); if (!r.ok) { $('verr').textContent = `暱稱不可用（${r.reason}）`; return; } visitor = r; showVisitorTag(); $('panel').hidden = true; });
+    $('vleave')?.addEventListener('click', () => { if (vstore) leave(vstore); visitor = { ok: false }; showVisitorTag(); $('panel').hidden = true; });
+    return;
+  }
+  if (kind === 'nova') {
+    panel(`<h2>${esc(NOVA_TITLE)}</h2><p class="muted">只根據已載入的公開快照回答，附來源與快取時間；不是 AI。</p>
+      <input id="nq" maxlength="200" placeholder="例：RN-OFFICE-010、待辦、員工進度"><button type="button" class="act" id="nask">查詢</button><pre id="nans"></pre>
+      <h3>提出設計修改（草稿）</h3><textarea id="nd" rows="3" maxlength="2000"></textarea><p class="muted">${esc(draftState('').notice)}</p><button type="button" class="act" id="ncopy">複製草稿</button>`);
+    $('nask').addEventListener('click', () => { const r = ask(lastSnap, $('nq').value, new Date().toISOString()); $('nans').textContent = `${r.text}${r.sources.length ? `\n來源：${r.sources.join(' ')}` : ''}`; });
+    $('ncopy').addEventListener('click', () => { try { navigator.clipboard?.writeText(draftState($('nd').value).text); } catch { /* copy unavailable */ } });
+  }
+}
+$('dock').addEventListener('click', (e) => { const b = e.target.closest('button[data-p]'); if (b) openPanel(b.dataset.p); });
