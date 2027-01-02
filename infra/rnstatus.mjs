@@ -16,14 +16,15 @@
 // Usage: node infra/rnstatus.mjs [--repo owner/name] [--issue 2] [--prs 1] [--owners a,b] [--now ISO] [--json]
 //        node infra/rnstatus.mjs --fixture file.json   (offline, for tests)
 
-export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'DOT', 'MAYA'];
+export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'DOT', 'MAYA', 'MUSE'];
 export const BOT_SEATS = { 'chatgpt-codex-connector[bot]': 'CODEX' };
 export const DEFAULT_OWNERS = ['ZHENJIFRUIT'];
 export const HEARTBEAT_FRESH_MIN = 90; // hourly schedule + slack
 const VERBS = new Set(['ACK', 'DONE', 'BLOCKED', 'NACK', 'FAILED']);
 // Task ids: RN-AREA-123, RN-SH-0001, compound RN-SH-0001-MKT-001; dispatch event ids D-YYYYMMDD-NNN (NACK lines
 // name the event because a refused dispatch may have no task id).
-export const TASK_ID = String.raw`RN-[A-Z]+-\d{3,4}(?:-[A-Z]+-\d{3})?`;
+// RN101-ART-NNN mirrors the guard's dispatch line (dispatch/protocol.mjs LINE_RE).
+export const TASK_ID = String.raw`(?:RN-[A-Z]+-\d{3,4}(?:-[A-Z]+-\d{3})?|RN101-ART-\d{3})`;
 export const EVENT_ID = String.raw`D-\d{8}-\d{3}`;
 const RECEIPT_RE = new RegExp(String.raw`^\s*(${TASK_ID}|${EVENT_ID})\s*\|\s*([A-Z]+)\s*\|\s*([A-Z]+)\b`);
 const HB_RE = /^\s*RN-HB\s*\|\s*([A-Z]+)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(.*)$/;

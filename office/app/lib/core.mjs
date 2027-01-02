@@ -12,7 +12,7 @@
 import { parseEvents, liveLines, TASK_ID, EVENT_ID } from '../../../infra/rnstatus.mjs';
 
 export const SCHEMA = 'rn-owner-center/1';
-export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'MAYA', 'DOT'];
+export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'MAYA', 'DOT', 'MUSE'];
 export const OWNERS = ['ZHENJIFRUIT'];
 export const CANON_BRANCH = 'rn-pilot/intake-001';
 export const LEDGER_BRANCH = 'rn-pilot/dispatch-001';
@@ -23,7 +23,13 @@ export const DUTY_MAX_DAYS = 7;
 export const DUTY_WRITE_MARGIN_MIN = 5;
 // Mirrors dispatch/duty.mjs DUTY_KINDS / DUTY_DAILY_TASKS: a seat without an entry can never hold a duty grant.
 export const DUTY_KINDS = { MAYA: ['product-research', 'copy-assets', 'marketing-plan', 'data-analysis'] };
-export const DUTY_DAILY_TASKS = { MAYA: 4 };
+export const DUTY_DAILY_TASKS = { MAYA: 4, CLAUDE: 20 };
+// Standing grants (mode "standing", expires null, generation, exact Owner approval). Display only: the guard decides.
+// Kinds mirror the guard's STANDING whitelists exactly (duty.mjs STANDING); a kind outside them is BAD_GRANT, never authorised.
+export const STANDING_GRANTS = {
+  CLAUDE: { approval: '8277137436', kinds: ['ack-smoke', 'dev-task'], maxDaily: 20 },
+  MAYA: { approval: '8273459174', kinds: ['merchant-outreach', 'social-draft', 'character-design', 'interior-design', 'visual-assets', 'svg-artwork', '3d-scene'], maxDaily: 8 },
+};
 export const EXPIRY_WARN_H = 24;
 export const BOARD_ACK_OPEN_H = 24;  // a board-only ACK (no ledger) older than this without a closing receipt is not "in progress"
 export const RN_SELECT_TARGET = 100;
@@ -34,7 +40,9 @@ export const ROUTES = {
   CODEX: { mode: 'relay', label: '由 PR 留言請求審查', guarded: false },
   MAYA: { mode: 'wake', label: '事件喚醒（[RN-INBOX] MAYA 留言）', guarded: true },
   DOT: { mode: 'none', label: '未接入（無可驗證管道）', guarded: false },
+  MUSE: { mode: 'none', label: '未接入（無可驗證管道，無心跳不代表離線）', guarded: false },
 };
+const STANDING_KEYS = ['seat', 'approvedBy', 'approval', 'activates', 'expires', 'kinds', 'dailyTasks', 'revoked', 'mode', 'generation'];
 const GRANT_KEYS = ['seat', 'approvedBy', 'approval', 'activates', 'expires', 'kinds', 'dailyTasks', 'revoked'];
 const GLOBAL_STOPS = { [CANON_BRANCH]: ['intake/STOP'], [LEDGER_BRANCH]: ['dispatch/STOP', 'intake/STOP', 'pilot/STOP'] };
 const LEDGER_STATE = { claimed: 'claimed', done: 'completed', rejected: 'rejected', failed: 'failed', blocked: 'blocked', quota: 'blocked' };
@@ -51,7 +59,7 @@ export const strictIso = (s) => {
   if (!Number.isFinite(t)) return null;
   return new Date(t).toISOString().slice(0, 19) === s.slice(0, 19) ? t : null; // rejects 2026-02-30 roll-over
 };
-export const projectOf = (taskId) => (/^(RN-[A-Z]+-\d{3,4})/.exec(taskId ?? '') ?? [])[1] ?? null;
+export const projectOf = (taskId) => (/^(RN(?:101)?-[A-Z]+-\d{3,4})/.exec(taskId ?? '') ?? [])[1] ?? null;
 const later = (a, b) => (!a ? b : !b ? a : (a.at >= b.at ? a : b));
 const minutes = (from, to) => (Date.parse(to) - Date.parse(from)) / 60000;
 
@@ -64,20 +72,29 @@ export function grantState(g, seat, nowIso) {
   if (g == null) return { open: false, reason: 'NO_GRANT' };
   if (typeof g !== 'object' || Array.isArray(g)) return { open: false, reason: 'BAD_GRANT' };
   const keys = Object.keys(g);
-  if (keys.length !== GRANT_KEYS.length || !GRANT_KEYS.every((k) => keys.includes(k))) return { open: false, reason: 'BAD_GRANT' };
+  const standing = g.mode === 'standing';
+  const expected = standing ? STANDING_KEYS : GRANT_KEYS;
+  if (keys.length !== expected.length || !expected.every((k) => keys.includes(k))) return { open: false, reason: 'BAD_GRANT' };
   if (g.revoked !== false) return { open: false, reason: 'REVOKED' };
-  const allowed = DUTY_KINDS[seat];
+  const std = standing && Object.hasOwn(STANDING_GRANTS, seat) ? STANDING_GRANTS[seat] : null;
+  const allowed = standing ? std?.kinds : DUTY_KINDS[seat];
   const approvalOk = (typeof g.approval === 'string' || typeof g.approval === 'number') && /^\d{6,}$/.test(String(g.approval));
   if (!allowed || g.seat !== seat || g.approvedBy !== 'NOVA' || !approvalOk) return { open: false, reason: 'BAD_GRANT' };
+  if (standing && (String(g.approval) !== std.approval || g.expires !== null || typeof g.generation !== 'string' || !/^[a-f0-9]{32}$/.test(g.generation))) return { open: false, reason: 'BAD_GRANT' };
   if (!Array.isArray(g.kinds) || !g.kinds.length || !g.kinds.every((k) => typeof k === 'string' && allowed.includes(k)) || new Set(g.kinds).size !== g.kinds.length) return { open: false, reason: 'BAD_GRANT' };
-  if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > DUTY_DAILY_TASKS[seat]) return { open: false, reason: 'BAD_GRANT' };
+  const cap = standing ? std.maxDaily : DUTY_DAILY_TASKS[seat];
+  if (!Number.isInteger(g.dailyTasks) || g.dailyTasks < 1 || g.dailyTasks > cap) return { open: false, reason: 'BAD_GRANT' };
   const a = strictIso(g.activates);
-  const e = strictIso(g.expires);
-  if (a == null || e == null || !(e > a) || e - a > DUTY_MAX_DAYS * 86400_000) return { open: false, reason: 'BAD_GRANT' };
+  if (a == null) return { open: false, reason: 'BAD_GRANT' };
+  let e = Infinity;
+  if (!standing) {
+    e = strictIso(g.expires);
+    if (e == null || !(e > a) || e - a > DUTY_MAX_DAYS * 86400_000) return { open: false, reason: 'BAD_GRANT' };
+  }
   if (!Number.isFinite(now)) return { open: false, reason: 'BAD_CLOCK' };
   if (now < a) return { open: false, reason: 'NOT_YET_ACTIVE' };
   if (now >= e - DUTY_WRITE_MARGIN_MIN * 60000) return { open: false, reason: 'EXPIRED' };
-  return { open: true, reason: 'OPEN' };
+  return { open: true, reason: 'OPEN', mode: standing ? 'standing' : 'legacy' };
 }
 
 const okTree = (src, branch) => src.trees?.[branch]?.ok === true && Array.isArray(src.trees[branch].paths);
@@ -112,10 +129,11 @@ export function authState(src, seat, nowIso) {
     // Only validated scalars leave this function: a malformed grant must not carry arbitrary content to the snapshot.
     const gg = g.grant && typeof g.grant === 'object' && !Array.isArray(g.grant) ? g.grant : {};
     const okA = strictIso(gg.activates) != null;
-    const okE = strictIso(gg.expires) != null;
+    const okE = strictIso(gg.expires) != null; // standing grants: expires is null, which is shown as no expiry, never as a date
     const okP = typeof gg.approval === 'string' || typeof gg.approval === 'number' ? /^\d{6,}$/.test(String(gg.approval)) : false;
     const view = okA || okE || okP ? { approval: okP ? String(gg.approval) : null, activates: okA ? gg.activates : null, expires: okE ? gg.expires : null } : null;
-    return st.open ? { state: 'authorized', mode: 'duty', reason: st.reason, grant: view } : { state: 'not_authorized', mode: 'duty', reason: st.reason, grant: view };
+    const gmode = gg.mode === 'standing' ? 'standing' : 'legacy';
+    return st.open ? { state: 'authorized', mode: 'duty', reason: st.reason, grant: view, grantMode: gmode } : { state: 'not_authorized', mode: 'duty', reason: st.reason, grant: view, grantMode: gmode };
   }
   // No grant: the guard falls back to the test window, which is evaluated only by the guard itself.
   if (!okTree(src, LEDGER_BRANCH)) return { state: 'unknown', reason: 'SOURCE_UNAVAILABLE' };
@@ -234,14 +252,14 @@ export function buildTasks(src, nowIso) {
     if (finalL && (!lastR || VERB_STATE[lastR.verb] !== LEDGER_STATE[lastL.result])) flags.push({ kind: 'LEDGER_WITHOUT_PUBLIC_RECEIPT', eventId: e.eventId });
     if (lastR && ledgerOk && !lastL) flags.push({ kind: 'RECEIPT_WITHOUT_LEDGER', eventId: e.eventId, url: lastR.url });
     if (lastR && lastL && VERB_STATE[lastR.verb] === 'completed' && LEDGER_STATE[lastL.result] !== 'completed') flags.push({ kind: 'DONE_RECEIPT_LEDGER_MISMATCH', eventId: e.eventId, url: lastR.url });
-    tasks.push({ eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
+    tasks.push({ review: 'not_verified', eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
   }
   for (const b of boardOnly.values()) {
     const lastR = b.receipts.reduce(later, null);
     let state = VERB_STATE[lastR.verb];
     let note = '僅有看板回執（自述）';
     if (state === 'claimed' && minutes(lastR.at, nowIso) > BOARD_ACK_OPEN_H * 60) { state = 'unknown'; note = `看板 ACK 超過 ${BOARD_ACK_OPEN_H} 小時沒有結案回執（自述）`; }
-    tasks.push({ eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null, dispatchAt: null });
+    tasks.push({ review: 'not_verified', eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null, dispatchAt: null });
   }
   // Attempts: the same task id dispatched under several event ids is a retry, not several tasks.
   const attempts = new Map();
@@ -290,7 +308,7 @@ export function project(src, nowIso) {
     return {
       seat,
       route: ROUTES[seat],
-      work: current ? { state: current.state, taskId: current.taskId, eventId: current.eventId, at: current.at, url: current.url, note: current.note } : { state: 'unknown', note: '沒有可驗證的任務紀錄' },
+      work: current ? { state: current.state, taskId: current.taskId, eventId: current.eventId, at: current.at, url: current.url, note: current.note } : { state: 'unknown', note: ROUTES[seat].mode === 'none' ? '尚未接入可驗證管道，沒有可驗證的任務紀錄' : '沒有可驗證的任務紀錄' },
       open: mine.filter((t) => ['pending', 'claimed'].includes(t.state)).length,
       stop: stopState(src, seat),
       auth: authState(src, seat, nowIso),
