@@ -3,7 +3,7 @@
 // a live read of the public sandbox repository from this browser (unauthenticated, 60 requests/hour per IP).
 // The last good snapshot is kept in localStorage and is always shown labelled as offline/stale, never as current.
 import { renderView, renderNav, VIEWS } from './lib/render.mjs';
-import { project, assertPublicSafe, collectionHealth, SCHEMA } from './lib/core.mjs';
+import { project, assertPublicSafe, collectionHealth, hasAllSeats, SCHEMA } from './lib/core.mjs';
 import { collect } from './lib/github.mjs';
 import { makeEtagStore } from './lib/etagstore.mjs';
 import { reusable, readAgeText, saveRead, loadRead } from './lib/reuse.mjs';
@@ -19,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 const view = () => (VIEWS.some((v) => `#${v.id}` === location.hash) ? location.hash.slice(1) : 'home');
 
 function valid(s) {
-  if (!s || s.schema !== SCHEMA || s.repo !== REPO || !Array.isArray(s.team) || !Array.isArray(s.sources)) return false;
+  if (!s || s.schema !== SCHEMA || s.repo !== REPO || !hasAllSeats(s) || !Array.isArray(s.sources)) return false;
   try { return assertPublicSafe(s, REPO); } catch { return false; }
 }
 function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* storage full or disabled */ } }

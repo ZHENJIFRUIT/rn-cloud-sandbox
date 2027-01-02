@@ -9,7 +9,7 @@
 // - Unknown / not connected is never shown as numeric zero. Targets are not achievements.
 // - The snapshot carries structured fields only (ids, states, times, public links), never comment text, so it
 //   cannot carry business copy, links or private material. assertPublicSafe() checks that before anything ships.
-import { parseEvents, liveLines, TASK_ID, EVENT_ID } from '../../../infra/rnstatus.mjs';
+import { parseEvents, liveLines, declaredAuthor, TASK_ID, EVENT_ID } from '../../../infra/rnstatus.mjs';
 
 export const SCHEMA = 'rn-owner-center/1';
 export const SEATS = ['NOVA', 'CLAUDE', 'CODEX', 'MAYA', 'DOT', 'MUSE'];
@@ -60,6 +60,8 @@ export const strictIso = (s) => {
   return new Date(t).toISOString().slice(0, 19) === s.slice(0, 19) ? t : null; // rejects 2026-02-30 roll-over
 };
 export const projectOf = (taskId) => (/^(RN(?:101)?-[A-Z]+-\d{3,4})/.exec(taskId ?? '') ?? [])[1] ?? null;
+// A snapshot (or cache) must list all six seats in order; an older five-seat cache is never shown as the current team.
+export const hasAllSeats = (s) => Array.isArray(s?.team) && s.team.length === SEATS.length && SEATS.every((x, i) => s.team[i]?.seat === x);
 const later = (a, b) => (!a ? b : !b ? a : (a.at >= b.at ? a : b));
 const minutes = (from, to) => (Date.parse(to) - Date.parse(from)) / 60000;
 
@@ -177,9 +179,73 @@ export function parseApprovals(comments) {
   return { seen, latest: [...byId.values()] };
 }
 
+// RN-OFFICE-010: NOVA's relay of DOT / MUSE source reports (board #2). One strict line per report:
+//   RN-REPORT | RN101-RES-NNN | DOT | SOURCE_READ | YYYY-MM-DDTHH:mm:ssZ | page      (RES ↔ DOT, BIZ ↔ MUSE)
+// It records that NOVA READ a source report at that source time. It is a self-declared history record: never an ACK,
+// CLAIM or heartbeat, never "working", never a ledger write. Only the owner account with a NOVA heading is read; the
+// source time must be strict UTC (no fraction) and not later than the comment itself. Page ids, private URLs and report
+// text are never part of the snapshot: only the report id, the two times and the public board comment link.
+export const RELAY_SEATS = { RES: 'DOT', BIZ: 'MUSE' };
+const RELAY_LINE = /^\s*RN-REPORT\b/;
+const RELAY_RE = /^\s*RN-REPORT\s*\|\s*(RN101-(RES|BIZ)-\d{3})\s*\|\s*(DOT|MUSE)\s*\|\s*SOURCE_READ\s*\|\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s*\|\s*page\s*$/;
+export function parseRelay(comments) {
+  const flags = [];
+  const seen = new Set();
+  const best = {};
+  for (const c of comments ?? []) {
+    const lines = liveLines(c.body).filter((l) => RELAY_LINE.test(l));
+    if (!lines.length) continue;
+    const ref = { url: c.html_url ?? null, at: c.created_at ?? null };
+    if (!OWNERS.includes(c.user?.login) || declaredAuthor(c.body) !== 'NOVA') { flags.push({ kind: 'RELAY_UNTRUSTED_AUTHOR', ...ref }); continue; }
+    const postedMs = strictIso(c.created_at);
+    for (const line of lines) {
+      const m = RELAY_RE.exec(line);
+      if (!m) { flags.push({ kind: 'RELAY_UNPARSEABLE', ...ref }); continue; }
+      const [, taskId, prefix, seat, sourceAt] = m;
+      if (RELAY_SEATS[prefix] !== seat) { flags.push({ kind: 'RELAY_SEAT_MISMATCH', ...ref }); continue; }
+      const srcMs = strictIso(sourceAt);
+      if (srcMs == null) { flags.push({ kind: 'RELAY_BAD_TIME', ...ref }); continue; }
+      if (postedMs == null || srcMs > postedMs) { flags.push({ kind: 'RELAY_FUTURE_TIME', ...ref }); continue; }
+      const key = `${seat}|${taskId}|${sourceAt}`;
+      if (seen.has(key)) { flags.push({ kind: 'RELAY_DUPLICATE', ...ref }); continue; }
+      seen.add(key);
+      const rec = { seat, taskId, sourceAt, postedAt: c.created_at, url: c.html_url ?? null, ms: srcMs };
+      // An older source time never replaces a newer one, whatever the comment order.
+      if (!best[seat] || rec.ms > best[seat].ms) best[seat] = rec;
+    }
+  }
+  const count = (seat) => [...seen].filter((k) => k.startsWith(`${seat}|`)).length;
+  const out = {};
+  for (const seat of ['DOT', 'MUSE']) {
+    const b = best[seat];
+    out[seat] = b ? { status: 'read', taskId: b.taskId, sourceAt: b.sourceAt, postedAt: b.postedAt, url: b.url, reports: count(seat), kind: 'SOURCE_READ', selfDeclared: true } : { status: 'none' };
+  }
+  return { relay: out, flags };
+}
+export const relayOf = (src) => {
+  if (!src.board?.ok || !Array.isArray(src.board.comments)) return { relay: { DOT: { status: 'unavailable' }, MUSE: { status: 'unavailable' } }, flags: [] };
+  return parseRelay(src.board.comments);
+};
+
 function validLedger(src) {
   const l = src.ledger;
   return l?.ok === true && l.data && typeof l.data === 'object' && Array.isArray(l.data.entries);
+}
+
+const TERMINAL_STATES = ['completed', 'rejected', 'failed', 'blocked'];
+const PHASE = { pending: 'waiting', claimed: 'working', completed: 'completed', rejected: 'rejected', failed: 'failed', blocked: 'blocked', unknown: 'unknown' };
+// RN-OFFICE-010: per event, the three real moments — dispatch comment, ledger claim, ledger terminal record — each with its
+// own UTC time and source link. 'known' = a record exists; 'absent' = the source was read and has none; 'unknown' = the
+// source could not be read. A terminal state is not a review and not a deployment; only a live (not yet closed, not
+// timed out) ledger claim is 'working'. Nothing is inferred from a self-declared line.
+function timelineOf(e, state, { ledgerOk, inboxOk, ledgerUrl }) {
+  const none = (ok) => ({ status: ok ? 'absent' : 'unknown', at: null, url: null });
+  const dispatch = e.dispatch ? { status: 'known', at: e.dispatch.at, url: e.dispatch.url } : none(inboxOk);
+  const claims = e.ledger.filter((x) => x.result === 'claimed').sort((a, b) => (a.at < b.at ? -1 : 1));
+  const claimed = claims.length ? { status: 'known', at: claims[0].at, url: ledgerUrl } : none(ledgerOk);
+  const fin = e.ledger.filter((x) => TERMINAL_STATES.includes(LEDGER_STATE[x.result])).reduce(later, null);
+  const terminal = fin ? { status: 'known', at: fin.at, url: ledgerUrl, state: LEDGER_STATE[fin.result] } : none(ledgerOk);
+  return { dispatch, claimed, terminal, phase: PHASE[state] ?? 'unknown', working: state === 'claimed' && claimed.status === 'known' && terminal.status !== 'known' };
 }
 
 // One record per dispatch event (ledger first, it is what the guard wrote), plus board-only receipts for tasks
@@ -240,7 +306,8 @@ export function buildTasks(src, nowIso) {
       state = LEDGER_STATE[lastL.result]; at = lastL.at;
       if (state === 'claimed' && minutes(lastL.at, nowIso) > TASK_MAX_MIN) { state = 'unknown'; note = `已接單超過 ${TASK_MAX_MIN} 分鐘未結案`; }
     } else if (e.dispatch) {
-      if (minutes(e.dispatch.at, nowIso) <= DISPATCH_WINDOW_MIN) { state = 'pending'; note = '已派工，等待接單'; }
+      if (!ledgerOk) note = '帳本無法讀取，無法確認是否已接單';
+      else if (minutes(e.dispatch.at, nowIso) <= DISPATCH_WINDOW_MIN) { state = 'pending'; note = '已派工，等待接單'; }
       else note = `派工超過 ${DISPATCH_WINDOW_MIN} 分鐘無帳本紀錄（無法再接單）`;
     } else if (lastR) {
       // An event is confirmed only by the ledger: a public receipt alone (dispatch source down or missing) is unknown.
@@ -252,14 +319,15 @@ export function buildTasks(src, nowIso) {
     if (finalL && (!lastR || VERB_STATE[lastR.verb] !== LEDGER_STATE[lastL.result])) flags.push({ kind: 'LEDGER_WITHOUT_PUBLIC_RECEIPT', eventId: e.eventId });
     if (lastR && ledgerOk && !lastL) flags.push({ kind: 'RECEIPT_WITHOUT_LEDGER', eventId: e.eventId, url: lastR.url });
     if (lastR && lastL && VERB_STATE[lastR.verb] === 'completed' && LEDGER_STATE[lastL.result] !== 'completed') flags.push({ kind: 'DONE_RECEIPT_LEDGER_MISMATCH', eventId: e.eventId, url: lastR.url });
-    tasks.push({ review: 'not_verified', eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
+    const timeline = timelineOf(e, state, { ledgerOk, inboxOk: src.inboxes?.ok === true, ledgerUrl: `https://github.com/${src.repo}/blob/${LEDGER_BRANCH}/dispatch/ledger.json` });
+    tasks.push({ review: 'not_verified', timeline, eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
   }
   for (const b of boardOnly.values()) {
     const lastR = b.receipts.reduce(later, null);
     let state = VERB_STATE[lastR.verb];
     let note = '僅有看板回執（自述）';
     if (state === 'claimed' && minutes(lastR.at, nowIso) > BOARD_ACK_OPEN_H * 60) { state = 'unknown'; note = `看板 ACK 超過 ${BOARD_ACK_OPEN_H} 小時沒有結案回執（自述）`; }
-    tasks.push({ review: 'not_verified', eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null, dispatchAt: null });
+    tasks.push({ review: 'not_verified', eventId: null, taskId: b.taskId, project: projectOf(b.taskId), seat: b.seat, kind: null, timeline: null, state, note, at: lastR.at, url: lastR.url, source: 'board', dispatchUrl: null, dispatchAt: null });
   }
   // Attempts: the same task id dispatched under several event ids is a retry, not several tasks.
   const attempts = new Map();
@@ -297,6 +365,8 @@ export function project(src, nowIso) {
   if (!src || typeof src !== 'object' || typeof src.repo !== 'string') throw new Error('INVALID_SOURCES');
   if (strictIso(String(nowIso).replace(/\.\d+Z$/, 'Z')) == null) throw new Error('INVALID_NOW');
   const { tasks, flags, board } = buildTasks(src, nowIso);
+  const rl = relayOf(src);
+  flags.push(...rl.flags);
   const sources = sourceList(src);
   const team = SEATS.map((seat) => {
     const mine = tasks.filter((t) => t.seat === seat);
@@ -308,11 +378,12 @@ export function project(src, nowIso) {
     return {
       seat,
       route: ROUTES[seat],
-      work: current ? { state: current.state, taskId: current.taskId, eventId: current.eventId, at: current.at, url: current.url, note: current.note } : { state: 'unknown', note: ROUTES[seat].mode === 'none' ? '尚未接入可驗證管道，沒有可驗證的任務紀錄' : '沒有可驗證的任務紀錄' },
+      work: current ? { state: current.state, taskId: current.taskId, eventId: current.eventId, at: current.at, url: current.url, note: current.note, timeline: current.timeline ?? null } : { state: 'unknown', note: ROUTES[seat].mode === 'none' ? '尚未接入可驗證管道，沒有可驗證的任務紀錄' : '沒有可驗證的任務紀錄' },
       open: mine.filter((t) => ['pending', 'claimed'].includes(t.state)).length,
       stop: stopState(src, seat),
       auth: authState(src, seat, nowIso),
       lastActivity: last,
+      relay: rl.relay[seat] ?? null, // DOT / MUSE only: NOVA's history record of a source-report read (never activity)
     };
   });
   // Owner view.
@@ -361,6 +432,7 @@ export function project(src, nowIso) {
     sources,
     owner: { approvals, next, globalStop: { known: okTree(src, CANON_BRANCH) && okTree(src, LEDGER_BRANCH), files: globalStop } },
     team,
+    relay: rl.relay,
     tasks,
     projects: [...projects.values()].map((p) => ({ id: p.id, total: p.tasks.length, events: p.events, byState: p.tasks.reduce((m, t) => ({ ...m, [t.state]: (m[t.state] ?? 0) + 1 }), {}), latestAt: p.tasks[0]?.at ?? null })),
     rnSelect: { target: RN_SELECT_TARGET, candidate: notConnected, verified: notConnected, listed: notConnected, note: '選品數需經核准的私有資料路徑；目標不是成果' },

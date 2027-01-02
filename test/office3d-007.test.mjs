@@ -151,7 +151,9 @@ test('limited with a last good read: shown, marked 上次成功讀取 + 可能�
   const m = limitedModel({ savedAt: '2027-01-01T10:00:00.000Z', snap: s }, epoch('2027-01-01T15:30:00Z'), '2027-01-01T15:00:00.000Z');
   assert.match(m.banner, /^GitHub 公開讀取已達每小時上限，約 23:30 恢復（台北時間）；目前無法讀取真實狀態｜上次成功讀取：2027\/01\/01 18:00｜可能已過期$/);
   assert.equal(m.stale, true);
-  assert.equal(m.seats.find((x) => x.seat === 'CLAUDE').work, '執行中');   // last known text is visible
+  // RN-OFFICE-010: the main status is 目前未知; the last known text is kept only as labelled history.
+  assert.equal(m.seats.find((x) => x.seat === 'CLAUDE').work, '目前未知');
+  assert.equal(m.seats.find((x) => x.seat === 'CLAUDE').history.work, '執行中');
   assert.ok(m.seats.every((x) => x.anim === 'unknown'));                   // but nobody is animated
   assert.ok(m.handoffs.every((h) => h.animate === false));
 });

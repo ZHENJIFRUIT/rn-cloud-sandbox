@@ -1,6 +1,6 @@
 // RN OWNER CENTER V1.0 service worker: caches the app shell only, so the app opens offline and shows the last
 // snapshot labelled as offline. Data requests (snapshot.json, api.github.com) are never cached or answered here.
-const CACHE = 'rnoc-shell-v2';
+const CACHE = 'rnoc-shell-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'lib/core.mjs', 'lib/render.mjs', 'lib/github.mjs', 'lib/etagstore.mjs', 'lib/reuse.mjs', '../../infra/rnstatus.mjs', 'manifest.webmanifest', 'icon.svg', 'icon-180.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

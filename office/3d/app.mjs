@@ -5,7 +5,7 @@
 import { createOffice } from './lib/scene.mjs';
 import { VIEW_IDS, VIEW_LABEL, KEY_TO_VIEW } from './lib/floors.mjs';
 import { fromSnapshot, simulate } from './lib/model.mjs';
-import { project, assertPublicSafe, collectionHealth, SCHEMA } from '../app/lib/core.mjs';
+import { project, assertPublicSafe, collectionHealth, hasAllSeats, SCHEMA } from '../app/lib/core.mjs';
 import { collect } from '../app/lib/github.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
@@ -28,7 +28,7 @@ let reused = false; // true while the screen shows a read made < 15 minutes ago 
 let rate = null; // { calls200, calls304, ... } of the last live read
 
 function valid(s) {
-  if (!s || s.schema !== SCHEMA || s.repo !== REPO || !Array.isArray(s.team)) return false;
+  if (!s || s.schema !== SCHEMA || s.repo !== REPO || !hasAllSeats(s)) return false;
   try { return assertPublicSafe(s, REPO); } catch { return false; }
 }
 
@@ -159,6 +159,9 @@ function showSheet(seat) {
       <dt>授權</dt><dd>${esc(s.auth)}</dd>
       <dt>最後活動</dt><dd>${esc(s.last)}</dd>
       ${s.note ? `<dt>說明</dt><dd>${esc(s.note)}</dd>` : ''}
+      ${s.timeline?.length ? `<dt>任務時間軸</dt><dd><ul class="tl">${s.timeline.map((r) => `<li>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.text)}</a>` : esc(r.text)}</li>`).join('')}</ul></dd>` : ''}
+      ${s.relay ? `<dt>最後已讀報告</dt><dd>${esc(s.relay.text)}${s.relay.url ? ` <a href="${esc(s.relay.url)}" target="_blank" rel="noopener noreferrer">看板來源</a>` : ''}</dd>` : ''}
+      ${s.history ? `<dt>${esc(s.history.label)}</dt><dd>工作：${esc(s.history.work)}｜${esc(s.history.stop)}｜${esc(s.history.auth)}｜最後活動 ${esc(s.history.last)}</dd>` : ''}
     </dl>
     ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看證據（GitHub）</a></p>` : '<p class="muted">沒有可連結的證據</p>'}
     ${hand.length ? `<h3>NOVA 交接紀錄</h3><ul>${hand.map((h) => `<li>${esc(h.taskId ?? h.eventId)}${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">派工</a>` : ''}</li>`).join('')}</ul>` : ''}`;

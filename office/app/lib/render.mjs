@@ -1,6 +1,6 @@
 // RN OWNER CENTER V1.0 — pure HTML rendering (strings in, strings out; testable in Node). Traditional Chinese.
 // Read-only: no view renders a control that posts, approves, spends, writes STOP or runs a task.
-import { STALE_MIN } from './core.mjs';
+import { STALE_MIN, hasAllSeats } from './core.mjs';
 
 export const VIEWS = [
   { id: 'home', label: '首頁', icon: '⌂' },
@@ -49,6 +49,25 @@ export function freshness(snap, { now, offline = false }) {
   return { level: 'fresh', text: `資料更新於 ${taipei(snap.generatedAt)}（${age(snap.generatedAt, now)}）` };
 }
 
+// RN-OFFICE-010: a snapshot that is stale, offline or came with a read error is history, not the present.
+export const isCurrent = (snap, st) => !!snap && !st.offline && !st.loadError && freshness(snap, st).level === 'fresh';
+const NOW_UNKNOWN = '目前未知';
+const STEP = { completed: '完成', failed: '失敗', rejected: '已拒絕', blocked: '受阻' };
+export function timelineHtml(tl, repo) {
+  if (!tl || typeof tl !== 'object') return '<span class="muted">沒有事件時間軸（無派工事件）</span>';
+  const step = (label, st, word) => (!st || st.status === 'unknown' || !st.status ? `<li>${esc(label)}：未知（來源無法讀取）</li>`
+    : st.status === 'absent' ? `<li>${esc(label)}：尚無紀錄</li>`
+      : `<li>${link(st.url, `${word}　${taipei(st.at)}（台北）`, repo)}<span class="muted">　${esc(String(st.at ?? '').slice(0, 19))}Z</span></li>`);
+  return `<ul class="timeline">${step('等待', tl.dispatch, '已派工（等待）')}${step('已接單', tl.claimed, '已接單')}${step('終態', tl.terminal, `${STEP[tl.terminal?.state] ?? '結束'}（帳本終態，非審查、非部署）`)}</ul>`;
+}
+export function relayHtml(seat, relay, repo) {
+  if (seat !== 'DOT' && seat !== 'MUSE') return '';
+  const body = !relay || relay.status === 'unavailable' ? '未知：看板無法讀取，不顯示任何已讀報告'
+    : relay.status !== 'read' ? '未接入／未知：尚無 NOVA 已讀的來源報告'
+      : `${esc(relay.taskId)}｜來源時間 ${esc(taipei(relay.sourceAt))}（台北）｜${link(relay.url, '看板來源留言', repo)}<br><span class="muted">歷史紀錄：NOVA 自述已讀取來源報告，不是 ACK、心跳或正在工作</span>`;
+  return `<dt>最後已讀報告</dt><dd>${body}</dd>`;
+}
+
 function banners(snap, st) {
   const out = [];
   const f = freshness(snap, st);
@@ -59,11 +78,11 @@ function banners(snap, st) {
   return out.join('');
 }
 
-function home(s, st) {
+function home(s, st, cur) {
   const r = s.repo;
   const gs = s.owner.globalStop;
   // A STOP that was seen is shown even if another source is unreadable; only "no STOP" needs every source.
-  const stopCard = gs.files.length ? `${badge('stop', '全域 STOP 啟用中')}<ul>${gs.files.map((f) => `<li>${esc(f.branch)}：${esc(f.path)}</li>`).join('')}</ul>${gs.known ? '' : '<p class="muted">另有來源無法讀取。</p>'}`
+  const stopCard = !cur ? `${badge('unknown', `全域 STOP：${NOW_UNKNOWN}`)}<p class="muted">歷史資料（讀取 ${esc(taipei(s.generatedAt))}）：${gs.files.length ? '當時有全域 STOP' : gs.known ? '當時未見全域 STOP' : '當時來源無法讀取'}。</p>` : gs.files.length ? `${badge('stop', '全域 STOP 啟用中')}<ul>${gs.files.map((f) => `<li>${esc(f.branch)}：${esc(f.path)}</li>`).join('')}</ul>${gs.known ? '' : '<p class="muted">另有來源無法讀取。</p>'}`
     : !gs.known ? badge('unknown', '全域 STOP：未知（來源無法讀取）')
       : badge('ok', '全域 STOP：未啟用');
   const ap = s.owner.approvals;
@@ -72,7 +91,7 @@ function home(s, st) {
       : ap.items.length ? `<ul>${ap.items.map((a) => `<li>${link(a.url, `${a.id}（${a.by} 提出，${taipei(a.at)}）`, r)}</li>`).join('')}</ul>`
         : '<p>已驗證：目前沒有待批准事項。</p>';
   const next = s.owner.next.length ? `<ul class="next">${s.owner.next.map((n) => `<li class="${esc(n.level)}">${link(n.url, n.text, r)}</li>`).join('')}</ul>` : '<p>沒有從已驗證紀錄推導出的下一步。</p>';
-  const chips = s.team.map((m) => `<li><a class="chip" href="#team">${esc(m.seat)} ${badge(m.work.state, WORK[m.work.state])} ${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}</a></li>`).join('');
+  const chips = s.team.map((m) => (cur ? `<li><a class="chip" href="#team">${esc(m.seat)} ${badge(m.work.state, WORK[m.work.state])} ${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}</a></li>` : `<li><a class="chip" href="#team">${esc(m.seat)} ${badge('unknown', NOW_UNKNOWN)}</a></li>`)).join('');
   const srcs = s.sources.map((x) => `<li>${link(x.url, x.label, r)}：${x.ok ? `正常（${taipei(x.fetchedAt)}${x.commit ? `，${esc(x.commit.slice(0, 7))}` : ''}）` : x.error === 'NOT_CONNECTED' ? '未連接' : `無法讀取（${esc(x.error)}）`}</li>`).join('');
   return `<section aria-labelledby="h-stop" class="card"><h2 id="h-stop">緊急 STOP</h2>${stopCard}<p class="muted">本頁唯讀：無法在此啟用或解除 STOP。</p></section>
 <section aria-labelledby="h-ap" class="card"><h2 id="h-ap">待 Owner 批准</h2>${apBody}</section>
@@ -81,7 +100,7 @@ function home(s, st) {
 <section aria-labelledby="h-src" class="card"><h2 id="h-src">資料來源</h2><ul class="src">${srcs}</ul></section>`;
 }
 
-function team(s) {
+function team(s, cur) {
   const r = s.repo;
   return s.team.map((m) => {
     const w = m.work;
@@ -89,12 +108,14 @@ function team(s) {
     const act = m.lastActivity ? `${link(m.lastActivity.url, `${taipei(m.lastActivity.at)}（${age(m.lastActivity.at, s.generatedAt)}，以資料產生時間計）`, r)}<br><span class="muted">${esc(IDENTITY[m.lastActivity.identity] ?? m.lastActivity.identity)}</span>` : '未知（讀取的來源中沒有紀錄）';
     return `<section class="card seat" aria-labelledby="seat-${esc(m.seat)}"><h2 id="seat-${esc(m.seat)}">${esc(m.seat)}</h2>
 <dl>
-<dt>工作狀態</dt><dd>${badge(w.state, WORK[w.state])} ${w.taskId || w.eventId ? link(w.url, [w.taskId, w.eventId].filter(Boolean).join('｜'), r) : ''}${w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ''}${m.open > 1 ? `<br>進行中／待接單共 ${m.open} 筆` : ''}</dd>
-<dt>STOP</dt><dd>${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}${m.stop.files.length ? `<br><span class="muted">${esc(m.stop.files.map((f) => f.path).join('、'))}</span>` : ''}</dd>
-<dt>授權</dt><dd>${badge(m.auth.state === 'authorized' ? 'ok' : m.auth.state === 'not_applicable' ? 'na' : m.auth.state === 'unknown' ? 'unknown' : 'stop', AUTH[m.auth.state])} ${esc(REASON[m.auth.reason] ?? m.auth.reason ?? '')}${g ? `<br><span class="muted">${esc(taipei(g.activates))} 至 ${esc(taipei(g.expires))}（台北），批准 ${esc(g.approval)}</span>` : ''}${m.stop.state.startsWith('stopped') && m.auth.state === 'authorized' ? '<br><strong>STOP 優先：目前不會執行</strong>' : ''}${m.stop.state === 'unknown' ? '<br><strong>STOP 狀態未知：無法確認是否可執行</strong>' : ''}</dd>
+<dt>工作狀態</dt><dd>${cur ? `${badge(w.state, WORK[w.state])} ${w.taskId || w.eventId ? link(w.url, [w.taskId, w.eventId].filter(Boolean).join('｜'), r) : ''}${w.note ? `<br><span class="muted">${esc(w.note)}</span>` : ''}${m.open > 1 ? `<br>進行中／待接單共 ${m.open} 筆` : ''}` : `${badge('unknown', NOW_UNKNOWN)}`}</dd>
+<dt>STOP</dt><dd>${cur ? `${badge(m.stop.state === 'clear' ? 'ok' : m.stop.state === 'unknown' ? 'unknown' : 'stop', STOP[m.stop.state])}${m.stop.files.length ? `<br><span class="muted">${esc(m.stop.files.map((f) => f.path).join('、'))}</span>` : ''}` : badge('unknown', NOW_UNKNOWN)}</dd>
+<dt>授權</dt><dd>${cur ? `${badge(m.auth.state === 'authorized' ? 'ok' : m.auth.state === 'not_applicable' ? 'na' : m.auth.state === 'unknown' ? 'unknown' : 'stop', AUTH[m.auth.state])} ${esc(REASON[m.auth.reason] ?? m.auth.reason ?? '')}${g ? `<br><span class="muted">${esc(taipei(g.activates))} 至 ${g.expires ? esc(taipei(g.expires)) : '無期限'}（台北），批准 ${esc(g.approval)}</span>` : ''}${m.stop.state.startsWith('stopped') && m.auth.state === 'authorized' ? '<br><strong>STOP 優先：目前不會執行</strong>' : ''}${m.stop.state === 'unknown' ? '<br><strong>STOP 狀態未知：無法確認是否可執行</strong>' : ''}` : badge('unknown', NOW_UNKNOWN)}</dd>
+<dt>任務時間軸</dt><dd>${timelineHtml(w.timeline, r)}</dd>
+${relayHtml(m.seat, m.relay, r)}
 <dt>最後活動</dt><dd>${act}</dd>
 <dt>喚醒方式</dt><dd>${esc(m.route.label)}${m.route.mode === 'wake' ? '<br><span class="muted">事件喚醒的角色沒有心跳不代表離線</span>' : ''}</dd>
-</dl></section>`;
+</dl>${cur ? '' : `<details class="history" open><summary>歷史資料（讀取 ${esc(taipei(s.generatedAt))}，不代表現在）</summary><p>工作：${esc(WORK[w.state])}｜STOP：${esc(STOP[m.stop.state])}｜授權：${esc(AUTH[m.auth.state])}</p></details>`}</section>`;
   }).join('');
 }
 
@@ -118,10 +139,11 @@ function revenue(s) {
 }
 
 export function renderView(view, st) {
-  const s = st.snapshot;
+  const s = st.snapshot && hasAllSeats(st.snapshot) ? st.snapshot : null; // an old five-seat cache is never the current team
   const head = banners(s, st);
   if (!s) return `${head}<section class="card"><h2>尚無資料</h2><p>請按「重新整理」或「即時讀取 GitHub」。</p></section>`;
-  const body = view === 'team' ? team(s) : view === 'projects' ? projects(s) : view === 'revenue' ? revenue(s) : home(s, st);
+  const cur = isCurrent(s, st);
+  const body = view === 'team' ? team(s, cur) : view === 'projects' ? projects(s) : view === 'revenue' ? revenue(s) : home(s, st, cur);
   return head + body;
 }
 
