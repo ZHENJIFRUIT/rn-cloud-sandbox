@@ -5,6 +5,7 @@
 // dozen draw calls even with six animated figures.
 import { segs } from './tier.mjs';
 import { FLOOR_H } from './floors.mjs';
+import { receptionFigure } from './avatar.mjs';
 
 export const TRI_BUDGET = 60_000;   // visible triangles at any moment
 export const DRAW_BUDGET = 150;     // draw calls per floor
@@ -103,11 +104,17 @@ export function buildFloor(id, ctx) {
   group.name = id;
   // replaceable: built-in furniture meshes a loaded MAYA model takes over; sign: the built-in exterior plate; the lift
   // frame (fixed) and every label stay.
-  const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null, labels: {} };
+  const out = { id, group, seats: null, doors: null, slots: {}, replaceable: [], sign: [], fixed: null, labels: {}, npc: null, hot: {} };
   const lambert = (o = {}) => new THREE.MeshLambertMaterial({ vertexColors: true, ...o });
   // tag: furniture-specific labels are recorded in out.labels so a loaded MAYA model can move them onto its own furniture.
   // pri (RN-OFFICE-006): 2 = room name, 1 = anything else; the scene arranges labels on the screen by it (lib/labels.mjs).
   const label = (t, o, x, y, z, tag, pri = 1) => { const s = ctx.label(t, o); s.position.set(x, y, z); s.userData.text = t; s.userData.pri = pri; group.add(s); if (tag) out.labels[tag] = s; return s; };
+
+  // RN-OFFICE-011: invisible tap areas (lift, receptionist, manager's desk). action = what the page opens.
+  const hot = (action, w, h, d, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ visible: false }));
+    m.name = 'hit-proxy'; m.userData.action = action; m.position.set(x, y, z); group.add(m); out.hot[action] = m; return m;
+  };
 
   const lift = () => {
     const { x, z } = LIFT_POS;
@@ -117,7 +124,8 @@ export function buildFloor(id, ctx) {
     dl.position.set(x - 0.45, 1.2, z + 0.17); dr.position.set(x + 0.45, 1.2, z + 0.17);
     group.add(dl, dr);
     out.doors = { left: dl, right: dr, x };
-    label(`${id} 電梯`, { size: 50, w: 400, bg: 'rgba(33,37,41,0.92)', color: '#ffd43b' }, x, 3.2, z + 0.3);
+    label(`${id} 電梯`, { size: 50, w: 400, bg: 'rgba(33,37,41,0.92)', color: '#ffd43b' }, x, 3.2, z + 0.3).userData.action = 'lift';
+    hot('lift', 2.4, 2.9, 0.8, x, 1.45, z + 0.2);
   };
   const shell = () => {
     bk.box(26, 0.1, 18, 0xdcd6cb, 0, -0.05, 0);
@@ -180,7 +188,10 @@ export function buildFloor(id, ctx) {
     bk.box(5, 1.1, 0.9, 0x6b5b45, 0, 0.55, -2);                        // reception counter
     bk.box(5.2, 0.08, 1.1, 0xd9c7a7, 0, 1.13, -2);
     bk.box(4, 1.6, 0.08, 0x212529, 0, 1.9, -4.2);                      // lobby display wall
-    label('RN 101 接待', { size: 56 }, 0, 3, -4.2, 'reception', 2);
+    label('接待員｜點我導覽', { size: 56 }, 0, 2.5, -3.2, 'reception', 2).userData.action = 'reception';
+    // Fixed front-desk host (RN-OFFICE-011): not one of the six AI seats, so no marker, no STOP sign, no status box.
+    out.npc = receptionFigure(THREE, S); out.npc.position.set(0, 0, -3.2); group.add(out.npc);
+    hot('reception', 1.1, 1.8, 0.9, 0, 0.9, -3.2);
     out.slots['lobby-display'] = { x: 0, y: 1.9, z: -4.1 };
     bk.box(6, 0.02, 5, 0xe9e4da, -6.5, 0.01, 4);                       // waiting area rug
     sofa(-8, 5.5, 0); sofa(-4.8, 5.5, 0); sofa(-10, 3, Math.PI / 2);
@@ -195,7 +206,7 @@ export function buildFloor(id, ctx) {
     bk.geo(new THREE.RingGeometry(1.25, 1.65, S(24), 1, Math.PI * 1.15, Math.PI * 0.7), 0xd9c7a7, { x: 0, y: 0.81, z: 0.2, rx: -Math.PI / 2 });
     bk.box(3.4, 1.6, 0.08, 0x212529, 0, 1.9, -1.4);
     out.slots['wall-display'] = { x: 0, y: 1.9, z: -1.3 };
-    label('NOVA 指揮台', { size: 56 }, 0, 3.05, -1.4, 'nova-desk');
+    label('NOVA 黑板｜點我查詢', { size: 50, w: 560 }, 0, 3.05, -1.4, 'nova-desk').userData.action = 'nova';
     for (const seat of ['CLAUDE', 'CODEX', 'MAYA', 'DOT', 'MUSE']) { const p = PLACES[seat]; deskStatic(SEAT_COLOR[seat], p.x, p.z, p.rot); }
     glassRoom(8.5, 5.5, 6, 5, '會議室', 'meeting');
     bk.geo(new THREE.CylinderGeometry(1.3, 1.3, 0.06, S(24)), 0xd9c7a7, { x: 8.5, y: 0.74, z: 5.5 });
@@ -230,11 +241,13 @@ export function buildFloor(id, ctx) {
     out.seats = seats;
   } else if (id === '3F') {
     shell();
-    bk.box(3.2, 0.08, 1.2, 0x6b5b45, 0, 0.76, -3);                    // chairman's desk (RIVER is a person: no figure)
+    bk.box(3.2, 0.08, 1.2, 0x6b5b45, 0, 0.76, -3);                    // manager's desk (RIVER is a person: no figure)
     for (const x of [-1.4, 1.4]) bk.box(0.08, 0.72, 1.1, 0x55585e, x, 0.36, -3);
     bk.box(0.6, 0.08, 0.6, 0x212529, 0, 0.5, -1.9); bk.box(0.6, 0.6, 0.1, 0x212529, 0, 0.85, -1.6);
     bk.box(0.9, 0.5, 0.05, 0x2b2f36, 0, 1.15, -3.3);
-    label('MANAGER', { size: 56 }, 0, 2.6, -3, 'chairman', 2);
+    label('RIVER｜MANAGER', { size: 56 }, 0, 2.6, -3, 'chairman', 2).userData.action = 'manager';
+    label('公司客服信箱', { size: 50, w: 400 }, 0, 2.8, -8.6, 'mailbox').userData.action = 'manager';
+    hot('manager', 3.2, 1.5, 1.8, 0, 0.75, -2.7);
     bk.box(4.5, 1.6, 0.08, 0x343a40, 0, 1.6, -8.8);                   // gallery wall
     out.slots['gallery-wall'] = { x: 0, y: 1.6, z: -8.7 };
     bk.box(4, 0.8, 0.5, 0x6b5b45, -7, 0.4, -8.5);                      // credenza

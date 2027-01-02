@@ -248,6 +248,20 @@ function timelineOf(e, state, { ledgerOk, inboxOk, ledgerUrl }) {
   return { dispatch, claimed, terminal, phase: PHASE[state] ?? 'unknown', working: state === 'claimed' && claimed.status === 'known' && terminal.status !== 'known' };
 }
 
+// RN-OFFICE-011: what a DONE receipt itself states, field by field with strict shapes (numbers, a PR number, a commit id).
+// Anything else on the line is ignored. Self-declared by the seat, so every display says 回報（自述）.
+export function parseResult(line) {
+  const out = {};
+  for (const part of String(line ?? '').split('|').slice(3).map((x) => x.trim())) {
+    let m;
+    if ((m = /^tests (\d{1,5})\/(\d{1,5})$/.exec(part))) { out.testsPass = Number(m[1]); out.testsTotal = Number(m[2]); }
+    else if ((m = /^PR #(\d{1,6}) head ([0-9a-f]{40})$/.exec(part))) { out.pr = Number(m[1]); out.head = m[2]; }
+    else if ((m = /^CODEX clean(?: fix rounds (\d{1,2}))?$/.exec(part))) { out.codexClean = true; out.fixRounds = m[1] == null ? null : Number(m[1]); }
+    else if ((m = /^files (\d{1,4})$/.exec(part))) out.files = Number(m[1]);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // One record per dispatch event (ledger first, it is what the guard wrote), plus board-only receipts for tasks
 // that predate the ledger. Retries share a task id with a new event id; duplicates of one event collapse.
 export function buildTasks(src, nowIso) {
@@ -278,10 +292,12 @@ export function buildTasks(src, nowIso) {
   }
   // Board receipts naming an event (NACK) or carrying "event D-…" attach to that event; others stay per task.
   const boardOnly = new Map();
+  const bodyOf = new Map((board ? src.board.comments : []).map((c) => [c.id, c.body]));
+  const fullLine = (r) => liveLines(bodyOf.get(r.comment_id)).find((l) => l.trim().slice(0, 200) === r.line) ?? r.line; // parseEvents keeps 200 characters
   for (const r of board?.receipts ?? []) {
     if (!r.consistent) continue;
     const evId = /^D-\d{8}-\d{3}$/.test(r.task) ? r.task : (/\bevent (D-\d{8}-\d{3})\b/.exec(r.line) ?? [])[1];
-    const rec = { verb: r.verb, at: r.at, url: r.url, identity: r.identity, seat: r.seat };
+    const rec = { verb: r.verb, at: r.at, url: r.url, identity: r.identity, seat: r.seat, result: r.verb === 'DONE' ? parseResult(fullLine(r)) : null };
     if (evId && events.has(evId)) {
       const e = events.get(evId);
       // Same seat, and either the line names the event itself (NACK of a refused dispatch) or the event's task.
@@ -320,7 +336,10 @@ export function buildTasks(src, nowIso) {
     if (lastR && ledgerOk && !lastL) flags.push({ kind: 'RECEIPT_WITHOUT_LEDGER', eventId: e.eventId, url: lastR.url });
     if (lastR && lastL && VERB_STATE[lastR.verb] === 'completed' && LEDGER_STATE[lastL.result] !== 'completed') flags.push({ kind: 'DONE_RECEIPT_LEDGER_MISMATCH', eventId: e.eventId, url: lastR.url });
     const timeline = timelineOf(e, state, { ledgerOk, inboxOk: src.inboxes?.ok === true, ledgerUrl: `https://github.com/${src.repo}/blob/${LEDGER_BRANCH}/dispatch/ledger.json` });
-    tasks.push({ review: 'not_verified', timeline, eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
+    // Results are shown only when the ledger also closed the event as completed.
+    const done = state === 'completed' ? e.receipts.filter((r) => r.verb === 'DONE').reduce(later, null) : null;
+    const result = done?.result ? { ...done.result, url: done.url } : null;
+    tasks.push({ review: 'not_verified', timeline, result, eventId: e.eventId, taskId: e.taskId, project: projectOf(e.taskId), seat: e.seat, kind: e.kind, state, note, at, url, source: lastL ? 'ledger' : e.dispatch ? 'dispatch' : 'board', dispatchUrl: e.dispatch?.url ?? null, dispatchAt: e.dispatch?.at ?? null });
   }
   for (const b of boardOnly.values()) {
     const lastR = b.receipts.reduce(later, null);

@@ -6,9 +6,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildFloor, disposeTree, visibleStats, TONE, GREY, PLACES } from './build.mjs';
 import { createNav, VIEW_IDS, VIEW_LABEL, floorBase, TRANSITION_TOTAL_MS } from './floors.mjs';
-import { selectTier, TIERS, pixelRatioFor, createFpsGovernor } from './tier.mjs';
-import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, bakeMerged, buildSign, cloneBody } from './assets.mjs';
+import { selectTier, TIERS, pixelRatioFor, createFpsGovernor, segs } from './tier.mjs';
+import { ASSET_FILES, FLOOR_AT, GLB_SEATS, GLB_LABELS, GLB_NPC, GLB_HOT, ARRIVE, bakeMerged, buildSign, cloneBody } from './assets.mjs';
 import { frameFor, LABEL_MARGIN } from './frame.mjs';
+import { buildGrid, findPath, nearestFree, createWalker, stepWalker } from './walk.mjs';
+import { visitorFigure, poseWalk, poseReception } from './avatar.mjs';
 import { avoidOverlap, farOffscreen, PRI } from './labels.mjs';
 
 export { PLACES, VIEW_IDS, VIEW_LABEL };
@@ -27,7 +29,7 @@ function textSprite(text, { size = 64, color = '#1f2328', bg = 'rgba(255,255,255
   return s;
 }
 
-export function createOffice(canvas, { onPick, search = location.search, assets = null, onAssetFallback = null } = {}) {
+export function createOffice(canvas, { onPick, onAction = null, onNear = null, search = location.search, assets = null, onAssetFallback = null } = {}) {
   const traits = {
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemory: navigator.deviceMemory, // undefined on Safari/Firefox: then only the other traits count
@@ -72,6 +74,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     mountAssets(f);
     if (id === '2F') { dressSeats(f); applyModel(); }
     requestAssets(id, f);
+    f.grid = null; // walkable area: derived on first use, again after a model is mounted
     return f;
   }
   function drop(id) {
@@ -104,7 +107,12 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       f.asset = baked;
       refit(id); // the mounted model is narrower than the built-in layout: tighten the default view if nobody moved the camera yet
       for (const [tag, pos] of Object.entries(GLB_LABELS[id] ?? {})) f.labels[tag]?.position.set(...pos); // labels follow their furniture
+      const np = GLB_NPC[id];
+      if (np && f.npc) { f.npc.position.set(np.x, 0, np.z); f.hot.reception.position.set(np.x, 0.9, np.z); }
+      for (const [k, q] of Object.entries(GLB_HOT[id] ?? {})) f.hot[k]?.position.set(q.x, q.y, q.z);
       if (id === '2F') { seatOnDesks(f); dressSeats(f); applyModel(); }
+      f.grid = null;
+      if (me && nav.current === id) { if (me.fresh) place(id, me.entrance); else settle(f); if (follow) followCamera(); if (goal) visit(goal); }
     }).catch((e) => fallback(file, { reason: `ERROR ${e?.message ?? e}` }));
     if (id !== 'ext' && !facade.gltf && !facade.pending) facade.pending = assets.load(ASSET_FILES.ext); // figure bodies need the facade file too
     if (id === '2F' && facade.pending) facade.pending.then((r) => { if (r.ok && floors['2F'] === f) { facade.gltf = r.gltf; dressSeats(f); applyModel(); } });
@@ -174,6 +182,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
   controls.addEventListener('start', () => { touched = true; });
   function refit(id) {
     if (nav.current !== id || touched) return;
+    if (me && follow) return; // the camera stays with the visitor
     const pr = presetFor(id);
     controls.maxDistance = pr.maxDist;
     fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
@@ -192,6 +201,8 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     controls.maxDistance = pr.maxDist;
     camera.fov = pr.fov; camera.updateProjectionMatrix(); touched = false;
     fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: pr.pos, toT: pr.target };
+    goal = null;
+    if (me) { if (r.view !== 'ext') place(r.view); else me.fig.visible = false; near(null); if (follow && r.view !== 'ext') followCamera(); }
     if (instant) { nav.tick(TRANSITION_TOTAL_MS); fly.t = 1; }
     return true;
   }
@@ -212,22 +223,145 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
   addEventListener('resize', resize);
   resize();
 
-  // Picking: tap/click a figure or desk on 2F → onPick(seat).
+  // Picking: a tap opens what it hits (label, seat figure / desk, receptionist, lift, manager's desk); a tap on the floor
+  // sends the local visitor there. A drag or a second finger is a camera move, never a tap.
   const ray = new THREE.Raycaster();
+  const fingers = new Set();
   let down = null;
-  canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+  canvas.addEventListener('pointerdown', (e) => { fingers.add(e.pointerId); down = fingers.size === 1 ? { x: e.clientX, y: e.clientY } : null; });
+  canvas.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); down = null; });
+  addEventListener('pointerup', (e) => fingers.delete(e.pointerId)); // released outside the canvas
+  addEventListener('blur', () => { fingers.clear(); down = null; steer.clear(); });
   canvas.addEventListener('pointerup', (e) => {
-    if (!down || nav.current !== '2F' || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    fingers.delete(e.pointerId);
+    const d = down; down = null;
+    if (!d || nav.current === 'ext' || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
+    const r = canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const f = floors[nav.current];
+    const lab = arranged.boxes.find((b) => b.action && Math.abs(px - b.x) <= b.w / 2 && Math.abs(py - b.y) <= b.h / 2);
+    if (lab) { act(lab.action); return; }
+    ray.setFromCamera(new THREE.Vector2((px / r.width) * 2 - 1, -(py / r.height) * 2 + 1), camera);
     const seats = seatsNow();
-    const r = canvas.getBoundingClientRect();
-    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-    const hit = ray.intersectObjects(Object.values(seats).map((s) => s.group), true)[0];
-    if (!hit) return;
-    let o = hit.object;
-    while (o && !Object.values(seats).some((s) => s.group === o)) o = o.parent;
-    const seat = Object.keys(seats).find((k) => seats[k].group === o);
-    if (seat && onPick) onPick(seat);
+    const hit = ray.intersectObjects([...(nav.current === '2F' ? Object.values(seats).map((s) => s.group) : []), ...Object.values(f.hot)], true)[0];
+    if (hit) {
+      if (hit.object.userData.action) { act(hit.object.userData.action); return; }
+      let o = hit.object;
+      while (o && !Object.values(seats).some((s) => s.group === o)) o = o.parent;
+      const seat = Object.keys(seats).find((k) => seats[k].group === o);
+      if (seat) { visit(seat); if (onPick) onPick(seat); return; }
+    }
+    if (!me) return;
+    const y = floorBase(nav.current), t = (y - ray.ray.origin.y) / ray.ray.direction.y;
+    if (t > 0 && t < 90) walkTo(ray.ray.origin.x + ray.ray.direction.x * t, ray.ray.origin.z + ray.ray.direction.z * t);
   });
+  function act(action) {
+    if (action === 'nova') visit('NOVA'); else visit(action);
+    if (onAction) onAction(action);
+  }
+
+  // ---- RN-OFFICE-011: the local visitor. One figure, this browser only; nothing about it is sent or stored here.
+  let me = null, follow = false, nearNow = null, goal = null; // goal: where the visitor was sent, kept while a floor model is still loading
+  const steer = new Set(); // keys held: up / down / left / right
+  const triangles = (f) => {
+    f.group.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(f.group.matrixWorld).invert(), m = new THREE.Matrix4(), v3 = new THREE.Vector3(), out = [];
+    const skip = new Set([f.npc, f.doors?.left, f.doors?.right, ...Object.values(f.hot), ...Object.values(f.seats ?? {}).map((s) => s.group)]);
+    const walk = (o) => {
+      if (skip.has(o)) return;
+      if (o.isMesh) {
+        const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count;
+        m.multiplyMatrices(inv, o.matrixWorld);
+        for (let i = 0; i < n; i++) { v3.fromBufferAttribute(P, I ? I.getX(i) : i).applyMatrix4(m); out.push(v3.x, v3.y, v3.z); }
+      }
+      o.children.forEach(walk);
+    };
+    walk(f.group);
+    return out;
+  };
+  const seatSpot = (o) => ({ x: o.group.position.x + Math.sin(o.group.rotation.y) * o.fig.position.z, z: o.group.position.z + Math.cos(o.group.rotation.y) * o.fig.position.z });
+  function gridOf(f) {
+    return (f.grid ??= buildGrid(triangles(f), [...Object.values(f.seats ?? {}).map((o) => ({ ...seatSpot(o), r: 0.3 })), ...(f.npc ? [{ x: f.npc.position.x, z: f.npc.position.z, r: 0.35 }] : [])]));
+  }
+  function settle(f) { const p = nearestFree(gridOf(f), me.w.x, me.w.z); if (p) { me.w.x = p.x; me.w.z = p.z; } me.w.path = []; }
+  function place(id, entrance = false) {
+    const f = ensure(id);
+    const a = entrance ? ARRIVE.entrance : (f.asset && ARRIVE.model[id]) || ARRIVE.lift;
+    me.w = createWalker(a.x, a.z); settle(f);
+    me.fig.visible = true; me.fresh = true; me.entrance = entrance; me.lx = me.w.x; me.lz = me.w.z;
+  }
+  // look → show / replace the figure; null → remove it and free its geometry.
+  function setVisitor(look) {
+    const keep = me && look ? me : null;
+    if (me) { scene.remove(me.fig); disposeTree(me.fig); }
+    if (!look) { me = null; follow = false; near(null); return; }
+    const fig = visitorFigure(THREE, look, (n) => segs(tier, n));
+    scene.add(fig);
+    me = { look, fig, w: keep?.w ?? createWalker(), phase: 0, fresh: keep?.fresh ?? true, entrance: keep?.entrance ?? false, lx: 0, lz: 0 };
+    fig.visible = nav.current !== 'ext';
+    if (keep) { me.lx = me.w.x; me.lz = me.w.z; } else if (nav.current !== 'ext') place(nav.current, nav.current === '1F');
+  }
+  function walkTo(x, z) { goal = null; if (!me || nav.current === 'ext') return false; me.w.path = findPath(gridOf(floors[nav.current]), me.w, { x, z }); if (me.w.path.length) me.fresh = false; return me.w.path.length > 0; }
+  // Walk up to a seat, the receptionist, the manager's desk or the lift.
+  function spotOf(k) {
+    const f = floors[nav.current];
+    if (!f || nav.current === 'ext') return null;
+    if (f.seats?.[k]) return seatSpot(f.seats[k]);
+    if (k === 'reception' && f.npc) return { x: f.npc.position.x, z: f.npc.position.z + 2.3 };
+    if (k === 'manager' && f.hot.manager) return { x: f.hot.manager.position.x, z: f.hot.manager.position.z + 1.4 };
+    if (k === 'lift') return (f.asset && ARRIVE.model[nav.current]) || ARRIVE.lift;
+    return null;
+  }
+  function visit(k) { const p = me && spotOf(k); if (p) { walkTo(p.x, p.z); goal = floors[nav.current].asset ? null : k; } }
+  function near(k) { if (k !== nearNow) { nearNow = k; if (onNear) onNear(k); } }
+  function findNear() {
+    const f = floors[nav.current];
+    let best = null, bd = Infinity;
+    const keys = [...Object.keys(f.seats ?? {}), ...(f.npc ? ['reception'] : []), ...(f.hot.manager ? ['manager'] : [])];
+    for (const k of keys) { const p = spotOf(k), d = Math.hypot(p.x - me.w.x, p.z - me.w.z), lim = k === 'NOVA' ? 2.6 : 1.5; if (d < lim && d < bd) { bd = d; best = k; } }
+    near(best);
+  }
+  function setFollow(on) {
+    follow = !!on && !!me && nav.current !== 'ext';
+    if (follow) followCamera();
+    else if (nav.current !== 'ext') { touched = false; refit(nav.current); }
+    return follow;
+  }
+  function followCamera() {
+    const y = floorBase(nav.current), t = new THREE.Vector3(me.w.x, y + 0.9, me.w.z), p = aspectNow() < 0.8;
+    fly = { t: 0, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: t.clone().add(new THREE.Vector3(0, p ? 9.5 : 4.2, p ? 12.5 : 6.4)), toT: t }; // the portrait lens is narrow (30°), so it stands further back
+  }
+  const fwd = new THREE.Vector3();
+  function steerDir() {
+    if (!steer.size) return null;
+    fwd.subVectors(controls.target, camera.position); fwd.y = 0;
+    if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const a = (steer.has('up') ? 1 : 0) - (steer.has('down') ? 1 : 0), b = (steer.has('right') ? 1 : 0) - (steer.has('left') ? 1 : 0);
+    return { x: fwd.x * a - fwd.z * b, z: fwd.z * a + fwd.x * b };
+  }
+  function moveVisitor(dt, t) {
+    const f = floors[nav.current];
+    if (f?.npc) poseReception(f.npc, t, greetUntil > t || nearNow === 'reception');
+    if (!me || nav.current === 'ext' || !f) return;
+    const dir = steerDir();
+    if (dir || me.w.path.length || me.w.vx || me.w.vz) { stepWalker(me.w, dt, gridOf(f), dir); if (me.w.speed > 0.05) me.fresh = false; }
+    else me.w.speed = 0;
+    me.phase += me.w.speed * (dt / 1000) * 5.5;
+    poseWalk(me.fig, me.phase, me.w.speed);
+    me.fig.position.set(me.w.x, floorBase(nav.current), me.w.z); me.fig.rotation.y = me.w.yaw;
+    const dx = me.w.x - me.lx, dz = me.w.z - me.lz;
+    if (follow && (dx || dz)) for (const q of fly ? [fly.fromP, fly.fromT, fly.toP, fly.toT] : [camera.position, controls.target]) { q.x += dx; q.z += dz; }
+    me.lx = me.w.x; me.lz = me.w.z;
+    findNear();
+  }
+  let greetUntil = 0;
+  const greet = () => { greetUntil = performance.now() / 1000 + 2.5; };
+  const visitorState = () => (me ? { floor: nav.current === 'ext' ? null : nav.current, x: me.w.x, z: me.w.z, speed: me.w.speed, walking: me.w.path.length > 0, near: nearNow, follow, free: floors[nav.current]?.grid?.count ?? 0 } : null);
+  function visitorAnchor() {
+    if (!me || nav.current === 'ext') return null;
+    const p = new THREE.Vector3(me.w.x, floorBase(nav.current) + 1.72, me.w.z).project(camera);
+    return { x: (p.x * 0.5 + 0.5) * canvas.clientWidth, y: (-p.y * 0.5 + 0.5) * canvas.clientHeight, visible: p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
+  }
 
   // The model (real or labelled simulation) is stored; 2F figures are (re)dressed from it whenever they exist.
   function applyModel() {
@@ -301,6 +435,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     ensure('ext');
     if (cur !== 'ext') { ensure(cur); nav.markBuilt(cur); }
     setVisible(cur);
+    if (me) setVisitor(me.look); // rebuilt with half the circle detail
     degradeReason = reason;
   }
   let degradeReason = null;
@@ -322,6 +457,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       controls.target.lerpVectors(fly.fromT, fly.toT, e);
       if (fly.t >= 1) fly = null;
     }
+    moveVisitor(dt, ms / 1000);
     controls.update();
     clampCamera();
     doors();
@@ -337,6 +473,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
   // not under the top banner / bottom buttons), fixed: [{x,y,w,h}] (DOM boxes: floor title, status boxes) } from app.mjs.
   let layout = { bounds: null, fixed: [] };
   const lray = new THREE.Raycaster(), lv = new THREE.Vector3(), ldir = new THREE.Vector3(), lcam = new THREE.Vector3();
+  const MAX_LABEL_PX = 30;
   let arranged = { view: null, boxes: [], key: '' };
   const floorLabels = (f) => { const out = []; for (const o of f.group.children) if (o.isSprite && o.userData.pri) out.push(o); return out; };
   function occluders(f) {
@@ -380,6 +517,10 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       if (!u.scale0) { u.scale0 = s.scale.clone(); s.material.depthTest = false; s.renderOrder = 10; s.frustumCulled = false; } // frustumCulled: the culling sphere ignores Sprite.center, which moves the quad
       if (!u.applied || !s.position.equals(u.applied)) u.anchor = s.position.clone(); // moved by the asset code → new anchor
       s.scale.copy(u.scale0); s.position.copy(u.anchor); s.center.set(0.5, 0.5); s.updateMatrixWorld(true);
+      // RN-OFFICE-011: close up (following the visitor) a label stays at most MAX_LABEL_PX high.
+      const near0 = -lv.setFromMatrixPosition(s.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z, hpx = (s.scale.y * ppu) / near0;
+      const cap = near0 > 0 && hpx > MAX_LABEL_PX ? MAX_LABEL_PX / hpx : 1;
+      if (cap < 1) { s.scale.multiplyScalar(cap); s.updateMatrixWorld(true); }
       // 1) a wall between the camera and the label → same screen spot, but on the near side of the wall
       const dist0 = lv.setFromMatrixPosition(s.matrixWorld).distanceTo(lcam);
       const hitD = blockedAt(occ, lv.copy(s.position).applyMatrix4(f.group.matrixWorld));
@@ -387,7 +528,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       if (hitD > 0.5) {
         const k = Math.max(hitD - 0.15, 0.3) / dist0;
         lv.setFromMatrixPosition(s.matrixWorld); lv.lerpVectors(lcam, lv, k); f.group.worldToLocal(lv);
-        s.position.copy(lv); s.scale.copy(u.scale0).multiplyScalar(k); s.updateMatrixWorld(true);
+        s.position.copy(lv); s.scale.copy(u.scale0).multiplyScalar(k * cap); s.updateMatrixWorld(true);
         u.blocked = true;
       }
       u.applied = s.position.clone();
@@ -408,7 +549,7 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
       it.s.center.set(0.5 - p.dx / it.w, 0.5 + p.dy / it.h);
       it.box = { x: p.x, y: p.y, w: it.w, h: it.h };
     }
-    arranged = { view: nav.current, key, boxes: items.filter((i) => i.box).map((i) => ({ text: i.id, pri: i.pri, blocked: i.s.userData.blocked, ...i.box })) };
+    arranged = { view: nav.current, key, boxes: items.filter((i) => i.box).map((i) => ({ text: i.id, action: i.s.userData.action ?? null, pri: i.pri, blocked: i.s.userData.blocked, ...i.box })) };
     return true;
   }
   // RN-OFFICE-006 check hook: every visible 3D label of the current floor on the screen, and whether a wall is between it
@@ -472,5 +613,5 @@ export function createOffice(canvas, { onPick, search = location.search, assets 
     slotAssets.set(slot, obj);
     for (const f of Object.values(floors)) mountAssets(f);
   }
-  return { update, focus: goTo, anchors, footprint, labelBoxes, setLayout, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
+  return { setVisitor, walkTo, visit, setFollow, greet, steer, visitorState, visitorAnchor, update, focus: goTo, anchors, footprint, labelBoxes, setLayout, stats, resize, mountAsset, stop: () => { running = false; renderer.dispose(); } };
 }

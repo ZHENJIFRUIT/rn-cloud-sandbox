@@ -12,8 +12,9 @@ import { createAssetLoader, FALLBACK_NOTE } from './lib/assets.mjs';
 import { floorTitle } from './lib/labels.mjs';
 import { taskCard, allCards } from '../app/lib/taskcard.mjs';
 import { cardHtml } from '../app/lib/cardhtml.mjs';
-import { RECEPTION, enter, restore, leave, contactSlots } from './lib/visitor.mjs';
-import { ask, TITLE as NOVA_TITLE, draftState } from './lib/novaboard.mjs';
+import { RECEPTION, MANAGER, MAX_NICK, NICK_ERROR, enter, restore, leave, contactSlots } from './lib/visitor.mjs';
+import { LOOKS } from './lib/avatar.mjs';
+import { ask, TITLE as NOVA_TITLE, INTRO as NOVA_INTRO, QUICK, draftState } from './lib/novaboard.mjs';
 import { makeEtagStore } from '../app/lib/etagstore.mjs';
 import { REUSE_MS, reusable, readAgeText } from '../app/lib/reuse.mjs';
 import { detectRateLimit, limitedModel, saveLast, loadLast, rememberLimit, clearLimit, limitedUntil } from './lib/ratelimit.mjs';
@@ -74,21 +75,22 @@ const assets = createAssetLoader({
 function assetFallback() { const n = $('assetnote'); n.textContent = FALLBACK_NOTE; n.hidden = false; }
 let office;
 try {
-  office = createOffice($('c'), { onPick: (seat) => showSheet(seat), assets, onAssetFallback: assetFallback });
+  office = createOffice($('c'), { onPick: (seat) => (seat === 'NOVA' ? openPanel('nova') : openSheet(seat)), onAction: (a) => openPanel(a), onNear: showNear, assets, onAssetFallback: assetFallback });
 } catch (e) {
   $('banner').textContent = `此裝置無法啟動 3D（${e?.message ?? e}）`;
+  const to2d = document.createElement('a'); to2d.href = '../app/#team'; to2d.textContent = '　改看 2D 版（任務與進度）'; $('banner').append(to2d);
   throw e;
 }
-window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v), labelBoxes: () => office.labelBoxes(), read: () => ({ reused, readAt, rate, reuseMs: REUSE_MS }) };
+window.__rn101 = { stats: () => office.stats(), anchors: () => office.anchors(), footprint: () => office.footprint(), model: () => model, focus: (v) => goView(v), labelBoxes: () => office.labelBoxes(), visitor: () => office.visitorState(), visitorAnchor: () => office.visitorAnchor(), walkTo: (x, z) => office.walkTo(x, z), read: () => ({ reused, readAt, rate, reuseMs: REUSE_MS }) };
 
 // Bottom buttons: 外觀 / 1F / 2F / 3F (keys 1–4). Labels show only on 2F, where the figures are.
 $('views').innerHTML = VIEW_IDS.map((id, i) => `<button type="button" data-v="${id}" aria-keyshortcuts="${i + 1}" aria-pressed="${id === 'ext'}">${esc(VIEW_LABEL[id])}</button>`).join('');
 function goView(id) {
   if (!office.focus(id)) return;
   for (const b of $('views').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.v === id));
-  $('sheet').hidden = true; openSeat = null;
+  $('sheet').hidden = true; openSeat = null; $('panel').hidden = true;
   document.body.classList.toggle('lab-off', id !== '2F');
-  showTitle(id);
+  showTitle(id); showVisitorUi();
 }
 // RN-OFFICE-006: the floor title follows the current view; the exterior shows none. It sits just under the banner.
 function showTitle(id) {
@@ -97,7 +99,10 @@ function showTitle(id) {
   t.style.top = `${Math.round($('bar').getBoundingClientRect().bottom + 6)}px`;
 }
 $('views').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) goView(b.dataset.v); });
-addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey) return; const v = KEY_TO_VIEW[e.key]; if (v) goView(v); });
+const typing = (e) => /^(?:INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName ?? ''); // digits typed into a form must not change the floor
+const STEER = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+addEventListener('keyup', (e) => { office.steer.delete(STEER[e.code]); });
+addEventListener('keydown', (e) => { if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return; if (STEER[e.code] && office.visitorState()?.floor) { office.steer.add(STEER[e.code]); e.preventDefault(); return; } const v = KEY_TO_VIEW[e.key]; if (v) goView(v); });
 document.body.classList.add('lab-off');
 
 // Status boxes follow the figures.
@@ -118,6 +123,7 @@ const fullW = {};
 function placeLabels() {
   requestAnimationFrame(placeLabels);
   if (document.hidden) return;
+  placeVisitorTag();
   if (!model) { feedLayout(); return; }
   const a = office.anchors(); // empty unless 2F is the current view
   // Full status boxes when they fit; when any two would overlap (zoomed out, narrow phone) every box shrinks to
@@ -141,13 +147,14 @@ function feedLayout() {
   if ($('floortitle').style.top !== top) $('floortitle').style.top = top;
   if (!$('floortitle').hidden) fixed.push(rect($('floortitle')));
   if (!document.body.classList.contains('lab-off')) for (const d of Object.values(labels)) if (d.style.display !== 'none' && d.offsetWidth) fixed.push(rect(d));
-  office.setLayout({ bounds: { x0: 0, y0: $('bar').getBoundingClientRect().bottom + 2, x1: innerWidth, y1: $('views').getBoundingClientRect().top - 2 }, fixed });
+  office.setLayout({ bounds: { x0: 0, y0: $('bar').getBoundingClientRect().bottom + 2, x1: innerWidth, y1: Math.min($('views').getBoundingClientRect().top, innerWidth < 700 ? $('dock').getBoundingClientRect().top : Infinity) - 2 }, fixed });
 }
 addEventListener('resize', () => showTitle(office.stats().view));
 // RN-OFFICE-007: the banner can grow or shrink after a data refresh (loading → several lines of real data); the title follows it.
 if (typeof ResizeObserver === 'function') new ResizeObserver(() => showTitle(office.stats().view)).observe($('bar'));
 
 let openSeat = null;
+function openSheet(seat) { $('panel').hidden = true; showSheet(seat); }
 function showSheet(seat) {
   openSeat = seat;
   const s = model?.seats.find((x) => x.seat === seat);
@@ -156,6 +163,7 @@ function showSheet(seat) {
   $('sheet').innerHTML = `
     <button type="button" class="close" aria-label="關閉">×</button>
     <h2>${esc(s.seat)}<small>｜${esc(s.role)}</small></h2>
+    ${model.mode === 'sim' ? '' : cardHtml(taskCard(lastSnap, seat, new Date().toISOString()))}
     ${model.mode === 'sim' ? '<p class="sim">模擬模式：不是真實狀態</p>' : ''}
     <dl>
       <dt>工作</dt><dd>${esc(s.work)}${s.task ? `（${esc(s.task)}）` : ''}</dd>
@@ -167,12 +175,123 @@ function showSheet(seat) {
       ${s.relay ? `<dt>最後已讀報告</dt><dd>${esc(s.relay.text)}${s.relay.url ? ` <a href="${esc(s.relay.url)}" target="_blank" rel="noopener noreferrer">看板來源</a>` : ''}</dd>` : ''}
       ${s.history ? `<dt>${esc(s.history.label)}</dt><dd>工作：${esc(s.history.work)}｜${esc(s.history.stop)}｜${esc(s.history.auth)}｜最後活動 ${esc(s.history.last)}</dd>` : ''}
     </dl>
-    ${cardHtml(taskCard(lastSnap, seat, new Date().toISOString()))}
     ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看證據（GitHub）</a></p>` : '<p class="muted">沒有可連結的證據</p>'}
     ${hand.length ? `<h3>NOVA 交接紀錄</h3><ul>${hand.map((h) => `<li>${esc(h.taskId ?? h.eventId)}${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">派工</a>` : ''}</li>`).join('')}</ul>` : ''}`;
   $('sheet').hidden = false;
   $('sheet').querySelector('.close').addEventListener('click', () => { $('sheet').hidden = true; openSeat = null; });
 }
+
+// ---- RN-OFFICE-011 panels: receptionist, visitor, lift, NOVA blackboard, MANAGER ROOM. All text is escaped; nothing is sent anywhere.
+const vstore = (() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })();
+let visitor = vstore ? restore(vstore) : { ok: false };
+let draft = '', chat = []; // this page only, gone on reload
+function placeVisitorTag() {
+  const t = $('vtag'), p = visitor.ok ? office.visitorAnchor() : null;
+  t.hidden = !p?.visible;
+  if (p?.visible) t.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -100%)`;
+}
+function applyVisitor() {
+  office.setVisitor(visitor.ok ? visitor.visitor.look : null);
+  $('vtag').textContent = visitor.ok ? visitor.visitor.label : '';
+  showVisitorUi();
+}
+function showVisitorUi() {
+  const on = visitor.ok && office.stats().view !== 'ext';
+  $('follow').hidden = !on;
+  $('follow').textContent = office.visitorState()?.follow ? '看全景' : '跟隨我';
+  $('hint').textContent = visitor.ok ? '點地板走動（鍵盤 WASD）・單指旋轉・雙指縮放' : '單指旋轉・雙指縮放／移動・點人物互動';
+}
+const NEAR = { reception: '和接待員說話', manager: '聯絡 MANAGER ROOM', NOVA: '使用 NOVA 黑板' };
+let nearKey = null;
+function showNear(k) { nearKey = k; $('near').hidden = !k; if (k) $('near').textContent = NEAR[k] ?? `查看 ${k} 的工作`; }
+$('near').addEventListener('click', () => { const k = nearKey; if (!k) return; if (k === 'NOVA') openPanel('nova'); else if (NEAR[k]) openPanel(k); else openSheet(k); });
+$('follow').addEventListener('click', () => { office.setFollow(!office.visitorState()?.follow); showVisitorUi(); });
+
+function panel(html) {
+  $('sheet').hidden = true; openSeat = null;
+  $('panel').innerHTML = `<button type="button" class="close" aria-label="關閉">×</button>${html}`;
+  $('panel').hidden = false; $('panel').scrollTop = 0;
+  $('panel').querySelector('.close').addEventListener('click', () => { $('panel').hidden = true; });
+}
+// Go to a floor, walk up to the place, then open its panel.
+function guideTo(floor, what) { goView(floor); office.visit(what === 'nova' ? 'NOVA' : what); openPanel(what); }
+function openPanel(kind) {
+  const nowIso = new Date().toISOString();
+  if (kind === 'cards') return panel(`<h2>任務卡</h2>${SIM ? '<p class="sim">模擬模式不提供任務卡</p>' : allCards(lastSnap, nowIso).map((c) => `<h3 class="seatname">${esc(c.seat)}</h3>${cardHtml(c)}`).join('') || '<p>無資料：所有席位未知。</p>'}`);
+  if (kind === 'reception') {
+    office.greet();
+    panel(`<h2>${esc(RECEPTION.name)}<small>｜RN 101 前台</small></h2><p>${esc(RECEPTION.intro)}</p>
+      <h3>樓層導覽</h3><ul class="floors">${RECEPTION.floors.map((f) => `<li><strong>${esc(f.label)}</strong><br>${esc(f.text)}</li>`).join('')}</ul>
+      <div class="acts">${RECEPTION.links.map((l, i) => `<button type="button" class="act" data-go="${i}">${esc(l.label)}</button>`).join('')}${visitor.ok ? '' : '<button type="button" class="act" id="rvisit">領取訪客人偶</button>'}</div>
+      <p class="muted">${esc(RECEPTION.status)}</p>`);
+    for (const b of $('panel').querySelectorAll('[data-go]')) b.addEventListener('click', () => { const l = RECEPTION.links[Number(b.dataset.go)]; guideTo(l.floor, l.go); });
+    $('rvisit')?.addEventListener('click', () => openPanel('visitor'));
+    return;
+  }
+  if (kind === 'lift') {
+    const cur = office.stats().view;
+    panel(`<h2>電梯</h2><div class="acts">${RECEPTION.floors.map((f) => `<button type="button" class="act" data-f="${esc(f.floor)}"${f.floor === cur ? ' disabled' : ''}>${esc(f.label)}</button>`).join('')}</div>`);
+    for (const b of $('panel').querySelectorAll('[data-f]')) b.addEventListener('click', () => goView(b.dataset.f));
+    return;
+  }
+  if (kind === 'manager') {
+    const slots = contactSlots(), mail = slots[0];
+    panel(`<h2>${esc(MANAGER.room)}</h2><p class="plate">${esc(MANAGER.plate)}</p>
+      <dl><dt>${esc(mail.label)}</dt><dd>${mail.href ? `<a href="${esc(mail.href)}">${esc(mail.text)}</a>` : esc(mail.text)}</dd></dl>
+      ${mail.href ? `<div class="acts"><a class="act" href="${esc(mail.href)}">寫信給客服</a><button type="button" class="act" id="mcopy">複製信箱</button></div><p class="muted" id="mnote">會開啟您自己的郵件程式，按下寄出才會送出。</p>` : ''}
+      <h3>預留服務</h3><ul class="floors">${slots.slice(1).map((s) => `<li>${esc(s.label)}<span class="muted">　${esc(s.text)}</span></li>`).join('')}</ul>`);
+    $('mcopy')?.addEventListener('click', () => copy(mail.text, $('mnote')));
+    return;
+  }
+  if (kind === 'visitor') {
+    const cur = visitor.ok ? visitor.visitor : { nick: '', look: LOOKS[0].id };
+    panel(`<h2>訪客入場</h2><label>暱稱（選填，最多 ${MAX_NICK} 字，請勿填真名或聯絡方式）<input id="vnick" maxlength="${MAX_NICK}" autocomplete="off" value="${esc(cur.nick)}"></label>
+      <fieldset class="looks"><legend>選擇人偶</legend>${LOOKS.map((l) => `<label class="look l-${esc(l.id)}"><input type="radio" name="look" value="${esc(l.id)}"${l.id === cur.look ? ' checked' : ''}><span>${esc(l.label)}</span></label>`).join('')}</fieldset>
+      <p id="verr" class="err" role="alert"></p>
+      <div class="acts"><button type="button" class="act" id="venter">${visitor.ok ? '更新人偶' : '進入 RN 101'}</button>${visitor.ok ? '<button type="button" class="act" id="vleave">退出並清除</button>' : ''}</div>
+      <p class="muted">人偶和暱稱只在您的這個分頁，不上傳。目前看不到其他真人訪客。</p>`);
+    $('venter').addEventListener('click', () => {
+      const first = !visitor.ok;
+      const r = enter(vstore ?? { setItem() {} }, $('vnick').value, $('panel').querySelector('input[name=look]:checked')?.value);
+      if (!r.ok) { $('verr').textContent = `這個暱稱不能使用：${NICK_ERROR[r.reason] ?? '請換一個'}`; return; }
+      visitor = r; $('panel').hidden = true;
+      if (first && office.stats().view === 'ext') goView('1F');
+      applyVisitor();
+      if (first) { office.setFollow(true); office.greet(); showVisitorUi(); }
+    });
+    $('vleave')?.addEventListener('click', () => { if (vstore) leave(vstore); const was = office.visitorState()?.follow; visitor = { ok: false }; applyVisitor(); if (was) office.setFollow(false); $('panel').hidden = true; });
+    return;
+  }
+  if (kind === 'nova') {
+    panel(`<h2>${esc(NOVA_TITLE)}</h2><p class="muted">${esc(NOVA_INTRO)}</p>
+      <div id="nlog" class="chat" role="log" aria-live="polite"></div>
+      <div class="chips">${QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <form id="nform"><input id="nq" maxlength="200" aria-label="輸入問題" placeholder="例：RN-OFFICE-010、CLAUDE、完成成果" autocomplete="off"><button type="submit" class="act">查詢</button></form>
+      <details id="nreq"><summary>提出設計修改／新增需求（草稿）</summary><textarea id="nd" rows="4" maxlength="2000" aria-label="需求草稿">${esc(draft)}</textarea><div class="acts"><button type="button" class="act" id="ncopy">複製草稿</button><button type="button" class="act" id="nmail">查看客服信箱</button></div><p class="muted" id="nnote">${esc(draftState('').notice)}</p></details>
+      <div class="acts"><button type="button" class="act" id="ncard">NOVA 的派工紀錄</button></div>`);
+    drawChat();
+    const put = (q) => { if (!q.trim()) return; chat.push({ me: true, text: q.trim().slice(0, 200) }, SIM ? { text: '模擬模式：沒有真實資料可查。', sources: [] } : ask(lastSnap, q, new Date().toISOString())); chat = chat.slice(-30); drawChat(); if (chat.at(-1).kind === 'request') $('nreq').open = true; };
+    for (const b of $('panel').querySelectorAll('[data-q]')) b.addEventListener('click', () => put(b.dataset.q));
+    $('nform').addEventListener('submit', (e) => { e.preventDefault(); put($('nq').value); $('nq').value = ''; });
+    $('nd').addEventListener('input', () => { draft = draftState($('nd').value).text; });
+    $('ncopy').addEventListener('click', () => copy(draft, $('nnote')));
+    $('nmail').addEventListener('click', () => openPanel('manager'));
+    $('ncard').addEventListener('click', () => openSheet('NOVA'));
+  }
+}
+async function copy(text, note) {
+  if (!text) { note.textContent = '沒有內容可以複製。'; return; }
+  try { await navigator.clipboard.writeText(text); note.textContent = '已複製，尚未送出。'; } catch { note.textContent = '這個瀏覽器不允許自動複製，請手動選取文字。'; }
+}
+function drawChat() {
+  const log = $('nlog');
+  log.innerHTML = chat.map((m) => `<div class="msg${m.me ? ' me' : ''}">${esc(m.text)}${m.sources?.length ? `<div class="src">來源：${m.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.text)}</a>`).join('、')}</div>` : ''}</div>`).join('');
+  log.hidden = !chat.length;
+  const last = log.querySelectorAll('.msg.me'); // show the newest question and the start of its answer
+  if (last.length) log.scrollTop = last[last.length - 1].offsetTop - log.offsetTop - 8;
+}
+$('dock').addEventListener('click', (e) => { const b = e.target.closest('button[data-p]'); if (b) openPanel(b.dataset.p); });
+applyVisitor();
 
 let lastSnap = null;
 // A reused read says how old it is (recomputed on every apply, i.e. every minute); a fresh live read shows its 200/304 counts.
@@ -205,35 +324,3 @@ if (!SIM) {
   setInterval(() => { if (!document.hidden) apply(); }, 60_000);
 }
 
-// RN-OFFICE-011 panels: task cards, visitor, NOVA public-data query, MANAGER contact. Everything is escaped text; nothing is sent anywhere.
-const vstore = (() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })();
-let visitor = vstore ? restore(vstore) : { ok: false };
-function showVisitorTag() {
-  let t = $('vtag');
-  if (!visitor.ok) { t?.remove(); return; }
-  if (!t) { t = document.createElement('div'); t.id = 'vtag'; t.className = 'visitor-tag'; document.body.append(t); }
-  t.textContent = visitor.visitor.label;
-}
-showVisitorTag();
-function panel(html) { $('panel').innerHTML = `<button type="button" class="close" aria-label="關閉">×</button>${html}`; $('panel').hidden = false; $('panel').querySelector('.close').addEventListener('click', () => { $('panel').hidden = true; }); }
-function openPanel(kind) {
-  const nowIso = new Date().toISOString();
-  if (kind === 'cards') return panel(`<h2>任務卡</h2>${allCards(lastSnap, nowIso).map((c) => `<h3>${esc(c.seat)}</h3>${cardHtml(c)}`).join('') || '<p>無資料：所有席位未知。</p>'}`);
-  if (kind === 'manager') return panel(`<h2>MANAGER ROOM 聯絡</h2><dl>${contactSlots().map((s) => `<dt>${esc(s.label)}</dt><dd>${esc(s.text)}</dd>`).join('')}</dl><p class="muted">不收集資料、不寄送；Owner 批准公開客服信箱後才會接通。</p>`);
-  if (kind === 'visitor') {
-    panel(`<h2>訪客入場</h2><p>${esc(RECEPTION.name)}（${esc(RECEPTION.status)}）：${esc(RECEPTION.intro)}</p>
-      ${visitor.ok ? `<p>目前：${esc(visitor.visitor.label)}（僅存在本機分頁）</p><button type="button" class="act" id="vleave">退出並清除</button>` : `<label>暱稱（選填，最多 12 字，請勿填真名或聯絡方式）<input id="vnick" maxlength="12" autocomplete="off"></label><button type="button" class="act" id="venter">入場</button><p id="verr" class="muted"></p>`}
-      <p class="muted">匿名本機原型：不上傳、不計入 AI 席、不跨裝置。</p>`);
-    $('venter')?.addEventListener('click', () => { const r = enter(vstore ?? { setItem() {} }, $('vnick').value); if (!r.ok) { $('verr').textContent = `暱稱不可用（${r.reason}）`; return; } visitor = r; showVisitorTag(); $('panel').hidden = true; });
-    $('vleave')?.addEventListener('click', () => { if (vstore) leave(vstore); visitor = { ok: false }; showVisitorTag(); $('panel').hidden = true; });
-    return;
-  }
-  if (kind === 'nova') {
-    panel(`<h2>${esc(NOVA_TITLE)}</h2><p class="muted">只根據已載入的公開快照回答，附來源與快取時間；不是 AI。</p>
-      <input id="nq" maxlength="200" placeholder="例：RN-OFFICE-010、待辦、員工進度"><button type="button" class="act" id="nask">查詢</button><pre id="nans"></pre>
-      <h3>提出設計修改（草稿）</h3><textarea id="nd" rows="3" maxlength="2000"></textarea><p class="muted">${esc(draftState('').notice)}</p><button type="button" class="act" id="ncopy">複製草稿</button>`);
-    $('nask').addEventListener('click', () => { const r = ask(lastSnap, $('nq').value, new Date().toISOString()); $('nans').textContent = `${r.text}${r.sources.length ? `\n來源：${r.sources.join(' ')}` : ''}`; });
-    $('ncopy').addEventListener('click', () => { try { navigator.clipboard?.writeText(draftState($('nd').value).text); } catch { /* copy unavailable */ } });
-  }
-}
-$('dock').addEventListener('click', (e) => { const b = e.target.closest('button[data-p]'); if (b) openPanel(b.dataset.p); });

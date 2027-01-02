@@ -39,7 +39,7 @@ test('room-name labels carry a higher priority than the lift and desk labels', (
   const label = () => new THREE.Sprite();
   const f = buildFloor('2F', { THREE, tier: 'high', label });
   const by = Object.fromEntries(f.group.children.filter((o) => o.isSprite && o.userData.pri).map((o) => [o.userData.text, o.userData.pri]));
-  assert.equal(by['NOVA 指揮台'], 1);
+  assert.equal(by['NOVA 黑板｜點我查詢'], 1);
   assert.ok(Object.values(by).some((p) => p === 2), 'a room name exists on 2F');
   assert.equal(by['2F 電梯'], 1);
 });

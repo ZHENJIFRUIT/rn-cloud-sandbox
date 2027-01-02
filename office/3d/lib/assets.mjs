@@ -20,10 +20,16 @@ export const GLB_SEATS = {
 // Furniture-specific labels move with the model to sit above the matching furniture (floor coordinates, as GLB_SEATS):
 // reception desks, NOVA command desk, meeting table, chairman's desk, sofa + coffee table. Titles and lift labels stay.
 export const GLB_LABELS = {
-  '1F': { reception: [0, 2.6, -3] },
+  '1F': { reception: [0, 2.3, -4.5] },
   '2F': { 'nova-desk': [0, 3.3, -7.2], meeting: [7, 2.2, -3] },
-  '3F': { chairman: [-1.6, 2.3, -7], briefing: [2.1, 1.8, -4.4] },
+  '3F': { chairman: [-1.6, 2.3, -7], mailbox: [0.6, 2.9, -8.5], briefing: [2.1, 1.8, -4.4] },
 };
+// RN-OFFICE-011: where the receptionist stands (behind the MAYA counter), and tap areas that differ from the built-in floor.
+export const GLB_NPC = { '1F': { x: 0, z: -4.5 } };
+export const GLB_HOT = { '3F': { manager: { x: -1.6, y: 0.75, z: -7.2 } } };
+// Where a visitor steps out of the lift (the nearest walkable spot is taken). 1F: the lift doors modelled in the lobby.
+export const ARRIVE = { model: { '1F': { x: -5.3, z: -7.8 }, '3F': { x: 0.4, z: -5.4 } }, // 3F: clear of the wall the phone camera looks over
+  entrance: { x: 0, z: 1.4 }, lift: { x: 10.2, z: -7.9 } };
 export const SIGN_AT = { x: 0, y: 2.4, z: 9.4, scale: 1.2 }; // sign centre (local y 3 × 1.2) lands on the 6 m signage line
 export const FALLBACK_NOTE = '素材未載入，使用內建模型';
 export const MAX_GLB_BYTES = 512_000;
